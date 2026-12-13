@@ -8,6 +8,7 @@ from typing import Any, cast
 import httpx
 from config import settings
 from core.audit.service import record_audit_event
+from core.cache import invalidate_all_caches
 from core.logging_config import get_correlation_id
 from modules.employees.models import OrganizationalUnit
 from modules.iam.models import User
@@ -168,6 +169,7 @@ class PublicationService:
             correlation_id=cid,
         )
         await db.commit()
+        invalidate_all_caches()
 
         # Intentar extracción automática inicial de comentarios y reacciones (RF-COM-001)
         try:

@@ -12,6 +12,7 @@ import uuid
 import pandas as pd
 import structlog
 from core.audit.service import record_audit_event
+from core.cache import invalidate_all_caches
 from core.logging_config import get_correlation_id
 from core.security.encryption import decrypt_field, encrypt_field, hash_blind_index
 from modules.employees.models import Employee, EmployeeHistory, OrganizationalUnit, Position
@@ -663,6 +664,7 @@ class EmployeePayrollImporter:
             )
 
             await db.commit()
+            invalidate_all_caches()
 
             return EmployeeImportReport(
                 total_records=len(df),

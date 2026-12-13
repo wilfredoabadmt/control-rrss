@@ -24,6 +24,7 @@ from typing import Any
 
 from config import settings
 from core.audit.service import record_audit_event
+from core.cache import get_cache_epoch, invalidate_all_caches, register_cache_clearer
 from core.logging_config import get_correlation_id
 from core.security.encryption import decrypt_field, encrypt_field, hash_blind_index
 from fastapi import HTTPException, status
@@ -39,6 +40,8 @@ from modules.monitoring.schemas import (
     ActivityMatrixResponse,
     ActivityMatrixRow,
     ActivityMatrixSummary,
+    AutoCapturePostRequest,
+    AutoCapturePostResponse,
     ConnectorConfigItem,
     ConnectorConfigUpdateRequest,
     ConnectorDiagnosticDetail,
@@ -104,9 +107,16 @@ _activity_matrix_cache: dict[str, tuple[float, ActivityMatrixResponse]] = {}
 _ACTIVITY_MATRIX_CACHE_TTL_SECONDS = 60.0
 
 
-def clear_activity_matrix_cache():
-    """Limpia el caché de la matriz de actividad tras ingestas o sincronizaciones."""
+def _clear_local_activity_matrix_cache() -> None:
     _activity_matrix_cache.clear()
+
+
+register_cache_clearer(_clear_local_activity_matrix_cache)
+
+
+def clear_activity_matrix_cache():
+    """Limpia el caché de la matriz de actividad y la caché analítica tras ingestas o sincronizaciones."""
+    invalidate_all_caches()
 
 
 def _safe_raw_payload_ref(payload_dict: dict, max_chars: int = 250) -> str:
@@ -1117,6 +1127,7 @@ class MonitoringHubService:
             correlation_id=cid,
         )
         await db.commit()
+        invalidate_all_caches()
 
         # Recargar datos formateados
         audience = await MonitoringHubService.get_audience(db)
@@ -1386,6 +1397,58 @@ class MonitoringHubService:
                 except Exception:
                     pass
 
+            # Sincronización en vivo de videos recientes de TikTok si hay token configurado
+            if not req.publication_ids and req.fetch_new_posts and not is_pytest and (req.platform.upper() in ("ALL", "TIKTOK")):
+                try:
+                    tt_plat_obj = next((p for p in all_platforms if p.name == "TIKTOK"), None)
+                    tt_cfg = (
+                        await db.execute(select(SocialConnectorConfig).where(SocialConnectorConfig.platform_name == "TIKTOK"))
+                    ).scalar_one_or_none()
+                    tt_token = ""
+                    if tt_cfg and tt_cfg.access_token_encrypted:
+                        with contextlib.suppress(Exception):
+                            tt_token = decrypt_field(tt_cfg.access_token_encrypted)
+                    if not tt_token:
+                        tt_token = (
+                            os.environ.get("TIKTOK_ACCESS_TOKEN")
+                            or getattr(settings, "TIKTOK_ACCESS_TOKEN", "")
+                            or ""
+                        ).strip()
+
+                    if tt_plat_obj and tt_token and len(tt_token) > 20 and "mock" not in tt_token.lower():
+                        from modules.tiktok_adapter.client import TikTokClient
+                        tt_client = TikTokClient()
+                        tt_videos, _, _ = await tt_client.fetch_videos(tt_token, max_count=min(req.max_posts, 20))
+                        for tv in tt_videos:
+                            tv_id = str(tv.get("external_post_id") or "").strip()
+                            if not tv_id:
+                                continue
+                            metrics = tv.get("metrics") or {}
+                            raw_ts = tv.get("published_at")
+                            pub_dt = datetime.now(UTC)
+                            if isinstance(raw_ts, (int, float)):
+                                with contextlib.suppress(Exception):
+                                    pub_dt = datetime.fromtimestamp(float(raw_ts), tz=UTC)
+                            existing_tt = await PublicationService.find_existing_publication(db, tt_plat_obj.id, tv_id)
+                            if not existing_tt:
+                                existing_tt = Publication(
+                                    platform_id=tt_plat_obj.id,
+                                    external_post_id=tv_id[:100],
+                                    post_url=tv.get("post_url") or f"https://tiktok.com/@alcaldia_elalto/video/{tv_id}",
+                                    published_at=pub_dt,
+                                    content_text=tv.get("content_text") or "Video oficial GAMEA TikTok",
+                                    media_type="VIDEO",
+                                    is_monitored=True,
+                                )
+                                db.add(existing_tt)
+                            existing_tt.meta_reactions_total = int(metrics.get("likes") or 0)
+                            existing_tt.meta_comments_total = int(metrics.get("comments") or 0)
+                            existing_tt.meta_metrics_synced_at = datetime.now(UTC)
+                            existing_tt.last_sync_at = datetime.now(UTC)
+                            await db.flush()
+                except Exception as exc_tt:
+                    logger.info(f"Sincronización automática TikTok omitida: {exc_tt}")
+
             if not pubs_to_evaluate:
                 stmt_recent = (
                     select(Publication)
@@ -1625,6 +1688,8 @@ class MonitoringHubService:
                         except Exception as e:
                             logger.info(f"Resumen de reacciones Meta no disponible para {target_post_id}: {str(e)}")
 
+                pub.last_sync_at = datetime.now(UTC)
+
                 # B) Procesar e ingerir cada interacción
                 for item_dict in extracted_items:
                     interactions_extracted += 1
@@ -1779,11 +1844,12 @@ class MonitoringHubService:
             date_to = now_hour + timedelta(hours=1)
             date_from = now_hour - timedelta(days=days)
 
-        # Comprobación de caché en memoria de alta velocidad
+        # Comprobación de caché en memoria de alta velocidad con época distribuida Redis
+        cache_epoch = get_cache_epoch()
         user_scope = str(current_user.id) if (current_user and hasattr(current_user, "id")) else "public"
         date_key = f"days_{days}" if (days and days > 0) else f"{date_from.strftime('%Y-%m-%d %H') if date_from else ''}|{date_to.strftime('%Y-%m-%d %H') if date_to else ''}"
         cache_key = (
-            f"{str(publication_id)}|{str(platform_name)}|{str(department)}|{str(search)}|"
+            f"{cache_epoch}|{str(publication_id)}|{str(platform_name)}|{str(department)}|{str(search)}|"
             f"{str(participation_status)}|{user_scope}|{max_posts}|{date_key}"
         )
         now_ts = time.time()
@@ -2620,6 +2686,7 @@ class MonitoringHubService:
         )
 
         await db.commit()
+        invalidate_all_caches()
 
         return EmployeeActivityVerifyResponse(
             success=True,
@@ -2712,26 +2779,27 @@ class MonitoringHubService:
             else:
                 candidate_lines.append(line_str)
 
-        cleaned_candidates: list[tuple[str, str]] = []
+        cleaned_candidates: list[tuple[str, str, str]] = []
         default_reaction = req.default_reaction_type or "LIKE"
 
         for line in candidate_lines:
             l_clean = line.strip()
-            
-            # Extraer nombre si viene en formato Markdown desde comentarios: [Mariela Mamani](https://...)
-            match_md = re.match(r"^\[([^\]]+)\]\(https?://[^\)]+\)$", l_clean)
+            profile_url = ""
+
+            # Extraer nombre y URL si viene en formato Markdown: [Mariela Mamani](https://...)
+            match_md = re.match(r"^\[([^\]]+)\]\((https?://[^\)]+)\)$", l_clean)
             if match_md:
                 l_clean = match_md.group(1).strip()
-                
+                profile_url = match_md.group(2).strip()
+
             l_lower = l_clean.lower()
             if not l_clean or l_clean.isdigit():
                 continue
-            
+
             # Filtrar líneas de resumen/conteo de reacciones (ej: "Me encanta 5", "Me gusta 10")
-            # Estas son solo estadísticas, no nombres de personas
             if re.match(r"^(todos|me gusta|me encanta|me divierte|me importa|me asombra|me entristece|me enoja)\s+\d+$", l_lower):
                 continue
-            
+
             # Filtrar frases de ruido y UI de Facebook
             if l_lower in noise_phrases:
                 continue
@@ -2741,157 +2809,21 @@ class MonitoringHubService:
                 l_clean = l_clean[19:].strip()
             if len(l_clean) < 3:
                 continue
-            
-            # Usar siempre el tipo de reacción por defecto seleccionado por el usuario
-            # No se deja "sangrar" el tipo de reacción de líneas de resumen a los nombres
-            cleaned_candidates.append((l_clean, default_reaction))
 
-        stmt_emps = (
-            select(Employee)
-            .where(Employee.status == EmployeeStatus.ACTIVE.value)
-            .options(selectinload(Employee.organizational_unit))
-        )
-        employees = list((await db.execute(stmt_emps)).scalars().all())
-
-        # Cargar cuentas sociales activas
-        stmt_sa = select(SocialAccount).where(SocialAccount.binding_status == BindingStatus.ACTIVE.value)
-        social_accounts = list((await db.execute(stmt_sa)).scalars().all())
-
-        # Cuentas sociales activas indexadas por handle normalizado (coincidencia directa)
-        emp_by_id: dict[str, Employee] = {emp.employee_id: emp for emp in employees}
-        emp_by_fb: dict[str, Employee] = {}
-
-        for sa in social_accounts:
-            if sa.current_username and sa.employee_id in emp_by_id:
-                # 1. Handle extraído de URL o username crudo
-                h = extract_social_handle(sa.current_username)
-                h_norm = normalize_name(h)
-                if h_norm:
-                    emp_by_fb[h_norm] = emp_by_id[sa.employee_id]
-                # 2. Normalización directa por si viene sólo el nombre de usuario
-                raw_norm = normalize_name(sa.current_username.lstrip("@"))
-                if raw_norm:
-                    emp_by_fb[raw_norm] = emp_by_id[sa.employee_id]
-
-
-        matched_results: list[MatchedEmployeeItem] = []
-        unmatched_names: list[str] = []
-        ambiguous_names: list[str] = []
-        seen_matched_emp_ids: set[str] = set()
-
-        cid = get_correlation_id()
-        now_dt = datetime.now(UTC)
+            cleaned_candidates.append((l_clean, default_reaction, profile_url))
 
         try:
-            for cand_name, cand_reaction in cleaned_candidates:
-                c_norm = normalize_name(cand_name)
-                if not c_norm:
-                    continue
+            matched_results, unmatched_names, ambiguous_names = await MonitoringHubService._ingest_structured_reactions(
+                db=db,
+                pub=pub,
+                candidates=cleaned_candidates,
+                default_reaction=default_reaction,
+                current_user=current_user,
+                source_label="BATCH_REACTION_PASTE",
+            )
+            pub.last_sync_at = datetime.now(UTC)
 
-                matched_emp: Employee | None = emp_by_fb.get(c_norm)
-                match_reason = "HANDLE" if matched_emp else "NONE"
-                match_score = 1.0 if matched_emp else 0.0
-                if not matched_emp:
-                    match_result = best_employee_match(cand_name, employees)
-                    if match_result.reason == "AMBIGUOUS":
-                        if cand_name not in ambiguous_names:
-                            ambiguous_names.append(cand_name)
-                        continue
-                    matched_emp = match_result.employee
-                    match_reason = match_result.reason
-                    match_score = match_result.score
-
-                if not matched_emp:
-                    if cand_name not in unmatched_names:
-                        unmatched_names.append(cand_name)
-                    continue
-
-                if matched_emp.employee_id in seen_matched_emp_ids:
-                    continue
-                seen_matched_emp_ids.add(matched_emp.employee_id)
-
-                emp_ci = matched_emp.employee_id
-                emp_full = f"{matched_emp.first_name} {matched_emp.last_name}".strip()
-                dept_name = matched_emp.organizational_unit.name if matched_emp.organizational_unit else "Sin Dirección"
-                react_val = cand_reaction or req.default_reaction_type or "LIKE"
-
-                ext_int_id = f"batch_{pub.id}_{emp_ci}"
-                stmt_int = select(Interaction).where(
-                    Interaction.publication_id == pub.id,
-                    or_(
-                        Interaction.external_interaction_id == ext_int_id,
-                        Interaction.external_author_id == emp_ci,
-                    ),
-                )
-                interaction = (await db.execute(stmt_int)).scalars().first()
-
-                payload_dict = {
-                    "source": "BATCH_REACTION_PASTE",
-                    "candidate_name": cand_name,
-                    "reaction_type": react_val,
-                    "audited_by": current_user.email,
-                    "timestamp": now_dt.isoformat(),
-                }
-
-                if not interaction:
-                    interaction = Interaction(
-                        publication_id=pub.id,
-                        platform_id=pub.platform_id,
-                        interaction_type="LIKE",
-                        external_interaction_id=ext_int_id,
-                        external_post_id=pub.external_post_id,
-                        external_author_id=emp_ci,
-                        external_author_name=cand_name,
-                        reaction_type=react_val,
-                        captured_at=now_dt,
-                        capture_method=CaptureMethod.MANUAL_IMPORT.value,
-                        data_origin_type=DataOriginType.EMPLOYEE_INTERACTION_OFFICIAL.value,
-                        source_platform=pub.platform.name if pub.platform else "FACEBOOK",
-                        raw_payload_ref=_safe_raw_payload_ref(payload_dict),
-                    )
-                    db.add(interaction)
-                    await db.flush()
-                else:
-                    interaction.reaction_type = react_val
-                    interaction.interaction_type = "LIKE"
-                    interaction.raw_payload_ref = _safe_raw_payload_ref(payload_dict)
-
-                stmt_ver = select(Verification).where(
-                    Verification.interaction_id == interaction.id,
-                    Verification.employee_id == emp_ci,
-                )
-                verification = (await db.execute(stmt_ver)).scalars().first()
-                if not verification:
-                    verification = Verification(
-                        interaction_id=interaction.id,
-                        employee_id=emp_ci,
-                        verification_status=VerificationStatus.CONFIRMED.value,
-                        verification_method="BATCH_REACTION_MATCHER",
-                        verified_at=now_dt,
-                        verified_by_user_id=str(current_user.id),
-                        explanation=f"Reacción {react_val} importada y verificada contra padrón de funcionarios por {current_user.email}.",
-                    )
-                    db.add(verification)
-                    await db.flush()
-                else:
-                    verification.verification_status = VerificationStatus.CONFIRMED.value
-                    verification.verified_at = now_dt
-                    verification.verified_by_user_id = str(current_user.id)
-                    verification.explanation = f"Reacción {react_val} actualizada por {current_user.email}."
-
-                matched_results.append(
-                    MatchedEmployeeItem(
-                        employee_id=emp_ci,
-                        full_name=emp_full,
-                        department=dept_name,
-                        reaction_type=react_val,
-                        interaction_id=str(interaction.id),
-                        verification_id=str(verification.id),
-                        match_reason=match_reason,
-                        match_score=round(match_score, 3),
-                    )
-                )
-
+            cid = get_correlation_id()
             await record_audit_event(
                 db=db,
                 action=AuditAction.CREATE,
@@ -2912,6 +2844,7 @@ class MonitoringHubService:
             )
 
             await db.commit()
+            invalidate_all_caches()
 
             return ImportReactionsBatchResponse(
                 success=True,
@@ -2941,6 +2874,209 @@ class MonitoringHubService:
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=f"Error al procesar lote de reacciones: {str(exc)}",
             )
+
+    @staticmethod
+    async def _load_active_employees_and_handles(
+        db: AsyncSession,
+    ) -> tuple[list[Employee], dict[str, Employee], dict[str, Employee]]:
+        """Carga funcionarios activos y un mapa de handles/URLs sociales normalizados."""
+        stmt_emps = (
+            select(Employee)
+            .where(
+                or_(
+                    Employee.status.in_([EmployeeStatus.ACTIVE.value, "ACTIVO", "active", "activo", "Active", "Activo"]),
+                    Employee.status.is_(None),
+                )
+            )
+            .options(
+                selectinload(Employee.organizational_unit),
+                selectinload(Employee.position),
+            )
+        )
+        employees = list((await db.execute(stmt_emps)).scalars().all())
+        emp_by_id: dict[str, Employee] = {e.employee_id: e for e in employees}
+
+        stmt_sa = select(SocialAccount).where(
+            or_(
+                SocialAccount.binding_status.in_([BindingStatus.ACTIVE.value, "ACTIVO", "active", "activo", "Active", "Activo"]),
+                SocialAccount.binding_status.is_(None),
+            )
+        )
+        social_accounts = list((await db.execute(stmt_sa)).scalars().all())
+
+        emp_by_handle: dict[str, Employee] = {}
+        for sa in social_accounts:
+            if not sa.employee_id or sa.employee_id not in emp_by_id:
+                continue
+            emp = emp_by_id[sa.employee_id]
+            for raw_val in (sa.current_username, sa.profile_url):
+                if not raw_val:
+                    continue
+                raw_u = raw_val.lstrip("@").strip().lower()
+                pure_u = re.sub(r"[^a-z0-9]", "", raw_u)
+                if pure_u and len(pure_u) >= 4:
+                    emp_by_handle[pure_u] = emp
+                h = extract_social_handle(raw_val).lower()
+                h_pure = re.sub(r"[^a-z0-9]", "", h)
+                if h_pure and len(h_pure) >= 4:
+                    emp_by_handle[h_pure] = emp
+                h_norm = normalize_name(h)
+                if h_norm:
+                    emp_by_handle[h_norm] = emp
+        return employees, emp_by_id, emp_by_handle
+
+    @staticmethod
+    async def _ingest_structured_reactions(
+        db: AsyncSession,
+        pub: Publication,
+        candidates: list[tuple[str, str, str]],
+        default_reaction: str,
+        current_user: User,
+        source_label: str = "BATCH_REACTION_PASTE",
+    ) -> tuple[list[MatchedEmployeeItem], list[str], list[str]]:
+        """
+        Cruza una lista estructurada de `(nombre, tipo_reaccion, profile_url)` contra el padrón
+        e inserta/actualiza interacciones de reacción sin sobrescribir comentarios existentes.
+        """
+        employees, _, emp_by_handle = await MonitoringHubService._load_active_employees_and_handles(db)
+        matched_results: list[MatchedEmployeeItem] = []
+        unmatched_names: list[str] = []
+        ambiguous_names: list[str] = []
+        seen_matched_emp_ids: set[str] = set()
+        now_dt = datetime.now(UTC)
+
+        for cand_name, cand_reaction, profile_url in candidates:
+            clean_name = (cand_name or "").strip()[:250]
+            if not clean_name:
+                continue
+            c_norm = normalize_name(clean_name)
+            c_pure = re.sub(r"[^a-z0-9]", "", c_norm)
+
+            matched_emp: Employee | None = None
+            match_reason = "NONE"
+            match_score = 0.0
+
+            if profile_url:
+                h_url = extract_social_handle(profile_url).lower()
+                h_url_pure = re.sub(r"[^a-z0-9]", "", h_url)
+                if h_url_pure and len(h_url_pure) >= 4:
+                    matched_emp = emp_by_handle.get(h_url_pure)
+                    if matched_emp:
+                        match_reason = "URL_HANDLE"
+                        match_score = 1.0
+
+            if not matched_emp and (c_norm or c_pure):
+                matched_emp = emp_by_handle.get(c_norm) or (emp_by_handle.get(c_pure) if len(c_pure) >= 4 else None)
+                if matched_emp:
+                    match_reason = "HANDLE"
+                    match_score = 1.0
+
+            if not matched_emp:
+                match_result = best_employee_match(clean_name, employees)
+                if match_result.reason == "AMBIGUOUS":
+                    if clean_name not in ambiguous_names:
+                        ambiguous_names.append(clean_name)
+                    continue
+                matched_emp = match_result.employee
+                match_reason = match_result.reason
+                match_score = match_result.score
+
+            if not matched_emp:
+                if clean_name not in unmatched_names:
+                    unmatched_names.append(clean_name)
+                continue
+
+            if matched_emp.employee_id in seen_matched_emp_ids:
+                continue
+            seen_matched_emp_ids.add(matched_emp.employee_id)
+
+            emp_ci = matched_emp.employee_id
+            emp_full = f"{matched_emp.first_name} {matched_emp.last_name}".strip()
+            dept_name = matched_emp.organizational_unit.name if matched_emp.organizational_unit else "Sin Dirección"
+            react_val = (cand_reaction or default_reaction or "LIKE").upper().strip()[:30]
+
+            ext_int_id = f"batch_{pub.id}_{emp_ci}"[:100]
+            stmt_int = select(Interaction).where(
+                Interaction.publication_id == pub.id,
+                or_(
+                    Interaction.external_interaction_id == ext_int_id,
+                    and_(
+                        Interaction.external_author_id == emp_ci[:100],
+                        Interaction.interaction_type.notin_(["COMMENT", "REPLY"]),
+                    ),
+                ),
+            )
+            interaction = (await db.execute(stmt_int)).scalars().first()
+
+            payload_dict = {
+                "source": source_label,
+                "candidate_name": clean_name,
+                "profile_url": profile_url[:120] if profile_url else None,
+                "reaction_type": react_val,
+                "audited_by": current_user.email,
+                "timestamp": now_dt.isoformat(),
+            }
+
+            if not interaction:
+                interaction = Interaction(
+                    publication_id=pub.id,
+                    platform_id=pub.platform_id,
+                    interaction_type="LIKE",
+                    external_interaction_id=ext_int_id,
+                    external_post_id=(pub.external_post_id or "")[:100] or None,
+                    external_author_id=emp_ci[:100],
+                    external_author_name=clean_name,
+                    reaction_type=react_val,
+                    captured_at=now_dt,
+                    capture_method=CaptureMethod.MANUAL_IMPORT.value,
+                    data_origin_type=DataOriginType.EMPLOYEE_INTERACTION_OFFICIAL.value,
+                    source_platform=pub.platform.name if pub.platform else "FACEBOOK",
+                    raw_payload_ref=_safe_raw_payload_ref(payload_dict),
+                )
+                db.add(interaction)
+                await db.flush()
+            else:
+                interaction.reaction_type = react_val
+                interaction.interaction_type = "LIKE"
+                interaction.raw_payload_ref = _safe_raw_payload_ref(payload_dict)
+
+            stmt_ver = select(Verification).where(
+                Verification.interaction_id == interaction.id,
+                Verification.employee_id == emp_ci,
+            )
+            verification = (await db.execute(stmt_ver)).scalars().first()
+            if not verification:
+                verification = Verification(
+                    interaction_id=interaction.id,
+                    employee_id=emp_ci,
+                    verification_status=VerificationStatus.CONFIRMED.value,
+                    verification_method="BATCH_REACTION_MATCHER",
+                    verified_at=now_dt,
+                    verified_by_user_id=str(current_user.id),
+                    explanation=f"Reacción {react_val} importada y verificada contra padrón de funcionarios por {current_user.email}.",
+                )
+                db.add(verification)
+                await db.flush()
+            else:
+                verification.verification_status = VerificationStatus.CONFIRMED.value
+                verification.verified_at = now_dt
+                verification.verified_by_user_id = str(current_user.id)
+                verification.explanation = f"Reacción {react_val} actualizada por {current_user.email}."
+
+            matched_results.append(
+                MatchedEmployeeItem(
+                    employee_id=emp_ci,
+                    full_name=emp_full,
+                    department=dept_name,
+                    reaction_type=react_val,
+                    interaction_id=str(interaction.id),
+                    verification_id=str(verification.id),
+                    match_reason=match_reason,
+                    match_score=round(match_score, 3),
+                )
+            )
+
+        return matched_results, unmatched_names, ambiguous_names
 
     @staticmethod
     async def import_comments_batch(
@@ -3368,6 +3504,7 @@ class MonitoringHubService:
             )
 
             await db.commit()
+            invalidate_all_caches()
 
             return ImportCommentsBatchResponse(
                 success=True,
@@ -3397,5 +3534,282 @@ class MonitoringHubService:
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=f"Error al procesar lote de comentarios: {str(exc)}",
             )
+
+    @staticmethod
+    async def auto_capture_post(
+        db: AsyncSession,
+        req: AutoCapturePostRequest,
+        current_user: User,
+    ) -> AutoCapturePostResponse:
+        """
+        Captura automática estructurada (Extensión Chrome/Edge 1-Clic) de reacciones y comentarios
+        directamente sobre una publicación existente o registrada automáticamente por su URL.
+        """
+        from modules.publications.schemas import ImportPostFromUrlRequest
+
+        pub: Publication | None = None
+        if req.publication_id:
+            stmt_pub = (
+                select(Publication)
+                .options(selectinload(Publication.platform))
+                .where(Publication.id == req.publication_id)
+            )
+            pub = (await db.execute(stmt_pub)).scalar_one_or_none()
+
+        if not pub and req.post_url and req.post_url.strip():
+            pub = await PublicationService.import_from_url(
+                db=db,
+                req=ImportPostFromUrlRequest(
+                    url=req.post_url.strip(),
+                    platform=req.platform or "FACEBOOK",
+                    title=req.post_title,
+                ),
+                current_user=current_user,
+            )
+
+        if not pub:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Debe proporcionar `publication_id` válido o `post_url` de la publicación.",
+            )
+
+        matched_reactions: list[MatchedEmployeeItem] = []
+        unmatched_names: list[str] = []
+        ambiguous_names: list[str] = []
+
+        if req.reactions:
+            reaction_candidates = [
+                (r.author_name.strip(), (r.reaction_type or "LIKE").upper().strip(), (r.profile_url or "").strip())
+                for r in req.reactions
+                if r.author_name and r.author_name.strip()
+            ]
+            matched_reactions, unmatched_names, ambiguous_names = await MonitoringHubService._ingest_structured_reactions(
+                db=db,
+                pub=pub,
+                candidates=reaction_candidates,
+                default_reaction="LIKE",
+                current_user=current_user,
+                source_label="EXTENSION_AUTO_CAPTURE",
+            )
+            pub.meta_reactions_total = max(getattr(pub, "meta_reactions_total", 0) or 0, len(reaction_candidates))
+
+        matched_comments: list[MatchedEmployeeCommentItem] = []
+        citizen_comments: list[ParsedCitizenCommentItem] = []
+
+        if req.comments:
+            employees, _, emp_by_handle = await MonitoringHubService._load_active_employees_and_handles(db)
+            now_dt = datetime.now(UTC)
+            seen_comment_emp_ids: set[str] = set()
+            seen_citizen_hashes: set[str] = set()
+            emp_interactions_by_id: dict[str, Interaction] = {}
+
+            for c in req.comments:
+                clean_author = (c.author_name or "").strip()[:250]
+                if not clean_author:
+                    continue
+                comment_body = (c.comment_text or "").strip()
+                profile_url = (c.profile_url or "").strip()
+
+                author_norm = normalize_name(clean_author)
+                author_pure = re.sub(r"[^a-z0-9]", "", author_norm)
+
+                matched_emp: Employee | None = None
+                match_reason = "NONE"
+                match_score = 0.0
+
+                if profile_url:
+                    h_url = extract_social_handle(profile_url).lower()
+                    h_url_pure = re.sub(r"[^a-z0-9]", "", h_url)
+                    if h_url_pure and len(h_url_pure) >= 4:
+                        matched_emp = emp_by_handle.get(h_url_pure)
+                        if matched_emp:
+                            match_reason = "URL_HANDLE"
+                            match_score = 1.0
+
+                if not matched_emp and (author_norm or author_pure):
+                    matched_emp = emp_by_handle.get(author_norm) or (
+                        emp_by_handle.get(author_pure) if len(author_pure) >= 4 else None
+                    )
+                    if matched_emp:
+                        match_reason = "HANDLE"
+                        match_score = 1.0
+
+                if not matched_emp:
+                    match_res = best_employee_match(clean_author, employees)
+                    if match_res.reason == "AMBIGUOUS":
+                        if clean_author not in ambiguous_names:
+                            ambiguous_names.append(clean_author)
+                        continue
+                    if match_res.matched:
+                        matched_emp = match_res.employee
+                        match_reason = match_res.reason
+                        match_score = match_res.score
+
+                if matched_emp:
+                    emp_ci = matched_emp.employee_id
+                    emp_full = f"{matched_emp.first_name} {matched_emp.last_name}".strip()
+                    dept_name = matched_emp.organizational_unit.name if matched_emp.organizational_unit else "Sin Dirección"
+                    ext_int_id = f"batch_comm_{pub.id}_{emp_ci}"[:100]
+
+                    interaction = emp_interactions_by_id.get(emp_ci)
+                    if not interaction:
+                        stmt_int = select(Interaction).where(
+                            Interaction.publication_id == pub.id,
+                            or_(
+                                Interaction.external_interaction_id == ext_int_id,
+                                and_(
+                                    Interaction.external_author_id == emp_ci[:100],
+                                    Interaction.interaction_type.in_(["COMMENT", "REPLY"]),
+                                ),
+                            ),
+                        )
+                        interaction = (await db.execute(stmt_int)).scalars().first()
+
+                    payload_dict = {
+                        "source": "EXTENSION_AUTO_CAPTURE",
+                        "author_name": clean_author,
+                        "comment_text": comment_body,
+                        "audited_by": current_user.email,
+                        "timestamp": now_dt.isoformat(),
+                    }
+                    safe_ref = _safe_raw_payload_ref(payload_dict, max_chars=250)
+
+                    if not interaction:
+                        interaction = Interaction(
+                            publication_id=pub.id,
+                            platform_id=pub.platform_id,
+                            interaction_type="COMMENT",
+                            external_interaction_id=ext_int_id,
+                            external_post_id=(pub.external_post_id or "")[:100] or None,
+                            external_author_id=emp_ci[:100],
+                            external_author_name=clean_author,
+                            content_text=comment_body or "(Comentario en publicación)",
+                            captured_at=now_dt,
+                            capture_method=CaptureMethod.MANUAL_IMPORT.value,
+                            data_origin_type=DataOriginType.EMPLOYEE_INTERACTION_OFFICIAL.value,
+                            source_platform=pub.platform.name if pub.platform else req.platform,
+                            raw_payload_ref=safe_ref,
+                        )
+                        db.add(interaction)
+                        await db.flush()
+                    else:
+                        interaction.content_text = comment_body or interaction.content_text
+                        interaction.external_author_name = clean_author
+                        interaction.interaction_type = "COMMENT"
+                        interaction.raw_payload_ref = safe_ref
+                        await db.flush()
+
+                    emp_interactions_by_id[emp_ci] = interaction
+
+                    stmt_ver = select(Verification).where(
+                        Verification.interaction_id == interaction.id,
+                        Verification.employee_id == emp_ci,
+                    )
+                    verification = (await db.execute(stmt_ver)).scalars().first()
+                    if not verification:
+                        verification = Verification(
+                            interaction_id=interaction.id,
+                            employee_id=emp_ci,
+                            verification_status=VerificationStatus.CONFIRMED.value,
+                            verification_method="EXTENSION_AUTO_CAPTURE",
+                            verified_at=now_dt,
+                            verified_by_user_id=str(current_user.id),
+                            explanation=f"Comentario capturado automáticamente vía extensión y cruzado por {match_reason}.",
+                        )
+                        db.add(verification)
+                        await db.flush()
+
+                    if emp_ci not in seen_comment_emp_ids:
+                        seen_comment_emp_ids.add(emp_ci)
+                        matched_comments.append(
+                            MatchedEmployeeCommentItem(
+                                employee_id=emp_ci,
+                                full_name=emp_full,
+                                department=dept_name,
+                                comment_text=comment_body or "(Comentario en publicación)",
+                                interaction_id=str(interaction.id),
+                                verification_id=str(verification.id),
+                                match_reason=match_reason,
+                                match_score=round(match_score, 3),
+                            )
+                        )
+                else:
+                    hash_str = f"{clean_author.lower()}_{comment_body.lower()}"
+                    hash_key = hashlib.md5(hash_str.encode("utf-8")).hexdigest()[:16]
+                    ext_cit_id = f"batch_cit_{pub.id}_{hash_key}"[:100]
+                    cit_int = (
+                        await db.execute(
+                            select(Interaction).where(
+                                Interaction.publication_id == pub.id,
+                                Interaction.external_interaction_id == ext_cit_id,
+                            )
+                        )
+                    ).scalars().first()
+                    if not cit_int:
+                        cit_int = Interaction(
+                            publication_id=pub.id,
+                            platform_id=pub.platform_id,
+                            interaction_type="COMMENT",
+                            external_interaction_id=ext_cit_id,
+                            external_post_id=(pub.external_post_id or "")[:100] or None,
+                            external_author_id="anonimo",
+                            external_author_name=clean_author,
+                            content_text=comment_body or "(Comentario ciudadano)",
+                            captured_at=now_dt,
+                            capture_method=CaptureMethod.MANUAL_IMPORT.value,
+                            data_origin_type=DataOriginType.CITIZEN_COMMENT_ON_OFFICIAL.value,
+                            source_platform=pub.platform.name if pub.platform else req.platform,
+                        )
+                        db.add(cit_int)
+                        await db.flush()
+                    if hash_key not in seen_citizen_hashes:
+                        seen_citizen_hashes.add(hash_key)
+                        citizen_comments.append(
+                            ParsedCitizenCommentItem(
+                                author_name=clean_author,
+                                comment_text=comment_body or "(Comentario ciudadano)",
+                            )
+                        )
+
+            pub.meta_comments_total = max(getattr(pub, "meta_comments_total", 0) or 0, len(req.comments))
+
+        pub.last_sync_at = datetime.now(UTC)
+
+        await record_audit_event(
+            db=db,
+            action=AuditAction.EXECUTE,
+            entity_name="AutoCapturePost",
+            entity_id=str(pub.id),
+            user_id=str(current_user.id),
+            user_email=current_user.email,
+            new_state={
+                "publication_id": str(pub.id),
+                "reactions_received": len(req.reactions),
+                "reactions_matched": len(matched_reactions),
+                "comments_received": len(req.comments),
+                "comments_matched": len(matched_comments),
+            },
+            correlation_id=get_correlation_id(),
+        )
+        await db.commit()
+        invalidate_all_caches()
+
+        return AutoCapturePostResponse(
+            success=True,
+            message=(
+                f"Captura automática completada: {len(matched_reactions)} reacciones y "
+                f"{len(matched_comments)} comentarios de funcionarios registrados en PostgreSQL."
+            ),
+            publication_id=pub.id,
+            reactions_received=len(req.reactions),
+            reactions_matched=len(matched_reactions),
+            comments_received=len(req.comments),
+            comments_matched=len(matched_comments),
+            citizen_comments_saved=len(citizen_comments),
+            matched_employees=matched_reactions,
+            matched_comment_employees=matched_comments,
+            unmatched_names=unmatched_names[:50],
+            ambiguous_names=ambiguous_names[:50],
+        )
 
 

@@ -7,6 +7,7 @@ REQ-SAB-001, REQ-SAB-002, REQ-SAB-003, REQ-PUB-001
 import uuid
 
 from core.audit.service import record_audit_event
+from core.cache import invalidate_all_caches
 from core.logging_config import get_correlation_id
 from core.security.encryption import encrypt_field
 from modules.employees.models import Employee
@@ -104,7 +105,9 @@ class SocialAccountService:
             },
             correlation_id=cid,
         )
+        await db.flush()
         await db.refresh(account)
+        invalidate_all_caches()
         return account
 
     @staticmethod
@@ -135,7 +138,9 @@ class SocialAccountService:
             details={"reason": reason, "operation": "UNBIND_ACCOUNT"},
             correlation_id=cid,
         )
+        await db.flush()
         await db.refresh(account)
+        invalidate_all_caches()
         return account
 
     @staticmethod
@@ -196,7 +201,9 @@ class SocialAccountService:
             )
             .execution_options(populate_existing=True)
         )
-        return (await db.execute(stmt_refreshed)).scalar_one()
+        refreshed = (await db.execute(stmt_refreshed)).scalar_one()
+        invalidate_all_caches()
+        return refreshed
 
     @staticmethod
     async def create_institutional_account(
@@ -226,5 +233,7 @@ class SocialAccountService:
             user_email=current_user.email,
             new_state={"handle": inst_acc.handle, "page_id": inst_acc.external_page_id},
         )
+        await db.flush()
         await db.refresh(inst_acc)
+        invalidate_all_caches()
         return inst_acc

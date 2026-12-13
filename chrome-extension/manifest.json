@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "GAMEA Control RRSS — Captura Automática",
+  "version": "1.0.0",
+  "description": "Captura en 1 clic reacciones (con nombres reales) y comentarios de Facebook o TikTok directo hacia Control RRSS.",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "host_permissions": [
+    "https://*.facebook.com/*",
+    "https://*.tiktok.com/*",
+    "https://rrss.elalto.gob.bo/*",
+    "https://app.elalto.gob.bo/*",
+    "http://localhost:8000/*",
+    "http://localhost:5173/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Capturar a Control RRSS"
+  }
+}

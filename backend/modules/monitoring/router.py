@@ -6,6 +6,7 @@ Endpoints institucionales de gestión de conectores, audiencia, scrapeo y matriz
 import uuid
 from datetime import UTC, datetime
 
+from core.cache import invalidate_all_caches
 from core.security.auth import get_current_user
 from core.security.rbac import require_roles
 from database import get_async_db
@@ -14,6 +15,8 @@ from fastapi.responses import StreamingResponse
 from modules.iam.models import User
 from modules.monitoring.schemas import (
     ActivityMatrixResponse,
+    AutoCapturePostRequest,
+    AutoCapturePostResponse,
     ConnectorConfigsResponse,
     ConnectorConfigUpdateRequest,
     ConnectorsDiagnosticResponse,
@@ -239,22 +242,19 @@ async def verify_employee_activity_bulk(
     return await MonitoringHubService.verify_employee_activity_bulk(db, req, current_user)
 
 @monitoring_router.delete("/audits/clean-manual")
-async def clean_manual_audits(db: AsyncSession = Depends(get_async_db)):
-    from modules.monitoring.models import Interaction, Verification
+async def clean_manual_audits(
+    db: AsyncSession = Depends(get_async_db),
+    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN)),
+):
+    from modules.interactions.models import Interaction
+    from modules.verification.models import Verification
     from sqlalchemy import delete
-    await db.execute(delete(Verification).where(Verification.verification_method == "MANUAL_OPERATOR"))
-    await db.execute(delete(Interaction).where(Interaction.capture_method == "MANUAL_IMPORT"))
-    await db.commit()
-    return {"message": "Manual audits cleared"}
 
-@monitoring_router.get("/audits/clean-manual-get")
-async def clean_manual_audits_get(db: AsyncSession = Depends(get_async_db)):
-    from modules.monitoring.models import Interaction, Verification
-    from sqlalchemy import delete
     await db.execute(delete(Verification).where(Verification.verification_method == "MANUAL_OPERATOR"))
     await db.execute(delete(Interaction).where(Interaction.capture_method == "MANUAL_IMPORT"))
     await db.commit()
-    return {"message": "Manual audits cleared via GET"}
+    invalidate_all_caches()
+    return {"message": "Manual audits cleared", "cleared_by": current_user.email}
 
 
 @monitoring_router.post(
@@ -297,6 +297,27 @@ async def import_comments_batch(
     ),
 ):
     return await MonitoringHubService.import_comments_batch(db, req, current_user)
+
+
+@monitoring_router.post(
+    "/hub/auto-capture",
+    response_model=AutoCapturePostResponse,
+    summary="Captura automática estructurada (Extensión/Webhook) de reacciones y comentarios de una publicación",
+)
+async def auto_capture_post(
+    req: AutoCapturePostRequest,
+    db: AsyncSession = Depends(get_async_db),
+    current_user: User = Depends(
+        require_roles(
+            UserRole.SUPER_ADMIN,
+            UserRole.COMMUNICATIONS_LEAD,
+            UserRole.OPERATOR,
+            UserRole.DIRECTOR,
+            UserRole.ANALYST,
+        )
+    ),
+):
+    return await MonitoringHubService.auto_capture_post(db, req, current_user)
 
 
 

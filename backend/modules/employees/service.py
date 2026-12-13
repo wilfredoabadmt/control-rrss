@@ -10,6 +10,7 @@ import uuid
 
 from config import settings
 from core.audit.service import record_audit_event
+from core.cache import invalidate_all_caches
 from core.logging_config import get_correlation_id
 from core.security.encryption import encrypt_field, hash_blind_index
 from modules.employees.models import Employee, EmployeeHistory, OrganizationalUnit, Position
@@ -63,6 +64,7 @@ class EmployeeService:
         )
         await db.refresh(unit)
         await db.commit()
+        invalidate_all_caches()
         return unit
 
     @staticmethod
@@ -103,6 +105,7 @@ class EmployeeService:
         )
         await db.refresh(unit)
         await db.commit()
+        invalidate_all_caches()
         return unit
 
     @staticmethod
@@ -397,6 +400,7 @@ class EmployeeService:
         )
         await db.flush()
         await db.commit()
+        invalidate_all_caches()
         loaded = await EmployeeService.get_employee_by_id(db, emp.employee_id)
         return loaded or emp
 
@@ -605,6 +609,7 @@ class EmployeeService:
         )
         await db.flush()
         await db.commit()
+        invalidate_all_caches()
         loaded = await EmployeeService.get_employee_by_id(db, emp.employee_id)
         return loaded or emp
 
@@ -645,6 +650,7 @@ class EmployeeService:
             )
             await db.flush()
             await db.commit()
+            invalidate_all_caches()
         else:
             await EmployeeService.deactivate_employee(db, employee_id, current_user, reason=reason)
 
@@ -770,6 +776,7 @@ class EmployeeService:
 
         await db.flush()
         await db.commit()
+        invalidate_all_caches()
 
         msg = (
             f"Se eliminaron permanentemente {len(target_ids)} funcionarios de la base de datos."
@@ -829,6 +836,7 @@ class EmployeeService:
         )
         await db.flush()
         await db.commit()
+        invalidate_all_caches()
         loaded = await EmployeeService.get_employee_by_id(db, emp.employee_id)
         return loaded or emp
 

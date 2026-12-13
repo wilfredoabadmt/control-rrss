@@ -120,13 +120,17 @@ async def lifespan(app: FastAPI):
                         await conn.execute(text("ALTER TABLE publications ADD COLUMN IF NOT EXISTS meta_reactions_total INTEGER NOT NULL DEFAULT 0;"))
                         await conn.execute(text("ALTER TABLE publications ADD COLUMN IF NOT EXISTS meta_reactions_by_type JSON NOT NULL DEFAULT '{}';"))
                         await conn.execute(text("ALTER TABLE publications ADD COLUMN IF NOT EXISTS meta_comments_total INTEGER NOT NULL DEFAULT 0;"))
+                        await conn.execute(text("ALTER TABLE publications ADD COLUMN IF NOT EXISTS meta_metrics_synced_at TIMESTAMPTZ;"))
+                        await conn.execute(text("ALTER TABLE publications ADD COLUMN IF NOT EXISTS last_sync_at TIMESTAMPTZ;"))
                         await conn.execute(text("ALTER TABLE interactions ALTER COLUMN external_author_name TYPE TEXT;"))
                         await conn.execute(text("ALTER TABLE interactions ALTER COLUMN raw_payload_ref TYPE TEXT;"))
                         await conn.execute(text("ALTER TABLE interactions ALTER COLUMN content_text TYPE TEXT;"))
-                        # Índices de aceleración para filtrado jerárquico por Secretaría / Dirección
+                        # Índices de aceleración para filtrado jerárquico por Secretaría / Dirección y consultas de matriz
                         await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_org_units_parent_id ON organizational_units(parent_id);"))
                         await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_org_units_name ON organizational_units(name);"))
                         await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_employees_org_unit_status ON employees(organizational_unit_id, status);"))
+                        await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_interactions_pub_type ON interactions(publication_id, interaction_type);"))
+                        await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_verifications_emp_status ON verifications(employee_id, verification_status);"))
                     else:
                         for _sql_col in (
                             "ALTER TABLE users ADD COLUMN assigned_direction VARCHAR(200)",
@@ -476,24 +480,6 @@ app.include_router(analytics_router, prefix=settings.API_V1_STR)
 from modules.notifications.router import router as notifications_router
 
 app.include_router(notifications_router, prefix=settings.API_V1_STR)
-
-@app.get("/api/v1/clean-audits")
-async def clean_audits_direct():
-    from database import AsyncSessionLocal
-    from modules.interactions.models import Interaction
-    from modules.verification.models import Verification
-    from sqlalchemy import delete
-
-    async with AsyncSessionLocal() as session:
-        res_v = await session.execute(delete(Verification))
-        res_i = await session.execute(delete(Interaction))
-        await session.commit()
-    return {
-        "status": "ok",
-        "message": "Datos de prueba de interacciones y verificaciones eliminados exitosamente.",
-        "verifications_deleted": getattr(res_v, "rowcount", 0),
-        "interactions_deleted": getattr(res_i, "rowcount", 0),
-    }
 
 
 

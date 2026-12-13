@@ -187,6 +187,28 @@ export const monitoringApi = {
     const res = await apiClient.post('/monitoring/hub/import-comments', data);
     return res.data;
   },
+
+  // 9. Captura Automática Estructurada (Extensión Chrome 1-Clic)
+  autoCapturePost: async (data: {
+    publication_id?: string;
+    post_url?: string;
+    post_title?: string;
+    platform?: string;
+    reactions: Array<{ author_name: string; profile_url?: string; reaction_type?: string }>;
+    comments: Array<{ author_name: string; profile_url?: string; comment_text: string }>;
+  }): Promise<{
+    success: boolean;
+    message: string;
+    publication_id: string;
+    reactions_received: number;
+    reactions_matched: number;
+    comments_received: number;
+    comments_matched: number;
+    citizen_comments_saved: number;
+  }> => {
+    const res = await apiClient.post('/monitoring/hub/auto-capture', data);
+    return res.data;
+  },
 };
 
 export const fetchActivityMatrixApi = (params?: {

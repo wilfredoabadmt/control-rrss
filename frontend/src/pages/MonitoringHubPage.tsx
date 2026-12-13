@@ -1383,6 +1383,46 @@ export const MonitoringHubPage: React.FC = () => {
             </div>
           </div>
 
+          {/* Panel de Automatización Continua y Captura 1-Clic */}
+          <div
+            className="glass-panel"
+            style={{
+              padding: '18px 22px',
+              borderLeft: '4px solid #10b981',
+              background: 'rgba(16, 185, 129, 0.05)',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '16px' }}>
+              <div style={{ flex: '1 1 420px' }}>
+                <h4 style={{ fontSize: '0.96rem', fontWeight: 700, color: '#34d399', margin: '0 0 6px 0' }}>
+                  Automatización Activa: Webhooks + Celery Beat + Extensión 1-Clic
+                </h4>
+                <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', margin: '0 0 8px 0', lineHeight: 1.5 }}>
+                  El servidor sincroniza publicaciones, comentarios disponibles y conteos agregados automáticamente cada <strong>15 min (Facebook)</strong> y <strong>30 min (TikTok)</strong>, además de recibir eventos en tiempo real por <code>/api/v1/webhooks/facebook</code>.
+                </p>
+                <p style={{ fontSize: '0.8rem', color: '#cbd5e1', margin: 0, lineHeight: 1.5 }}>
+                  Para capturar <strong>nombres propios de quienes reaccionan</strong> (que Meta bloquea en su API pública), instala la carpeta <code>chrome-extension/</code> en Chrome/Edge (<em>Modo desarrollador → Cargar descomprimida</em>) y pulsa <strong>⚡ Capturar y Cruzar en Servidor</strong> sobre cualquier publicación abierta.
+                </p>
+              </div>
+              <div
+                style={{
+                  background: 'rgba(15, 23, 42, 0.65)',
+                  border: '1px solid rgba(52, 211, 153, 0.25)',
+                  borderRadius: '8px',
+                  padding: '10px 14px',
+                  fontSize: '0.78rem',
+                  color: '#a7f3d0',
+                  minWidth: '240px',
+                }}
+              >
+                <div><strong>Endpoint Auto-Captura:</strong></div>
+                <code>POST /api/v1/monitoring/hub/auto-capture</code>
+                <div style={{ marginTop: '6px' }}><strong>Webhook Meta:</strong></div>
+                <code>POST /api/v1/webhooks/facebook</code>
+              </div>
+            </div>
+          </div>
+
           {/* Banner de Aviso Forense si el token de Facebook expiró */}
           {diagResponse?.connectors?.find((c) => c.platform_name === 'FACEBOOK')?.overall_status === 'TOKEN_EXPIRED' && (
             <div

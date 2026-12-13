@@ -10,6 +10,8 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from core.cache import get_cache_epoch, register_cache_clearer
+
 from modules.analytics.schemas import (
     AnalyticsKPIs,
     AnalyticsOverviewResponse,
@@ -533,12 +535,16 @@ def clear_analytics_service_cache() -> None:
         pass
 
 
+register_cache_clearer(clear_analytics_service_cache)
+
+
 async def get_emp_hierarchy_map_fast(db: AsyncSession) -> dict[str, tuple[str, str, str]]:
     """
     Construye eficientemente el mapeo de jerarquía de empleados (secretaría, dirección, unidad)
     usando consultas de proyección ultralivianas con caché en memoria (120s).
     """
     global _hierarchy_cache
+    get_cache_epoch()
     now = time.time()
     if _hierarchy_cache and (now - _hierarchy_cache[0] < _HIERARCHY_CACHE_TTL):
         return _hierarchy_cache[1]
@@ -587,8 +593,9 @@ class AnalyticsService:
         """
         is_custom_dates = bool((date_from or date_to) and not (days and days > 0))
         user_scope = str(current_user.id) if (current_user and hasattr(current_user, "id")) else "public"
+        cache_epoch = get_cache_epoch()
         cache_key = (
-            f"{days or 0}|{secretaria or 'ALL'}|{direction or 'ALL'}|{unit or 'ALL'}|"
+            f"{cache_epoch}|{days or 0}|{secretaria or 'ALL'}|{direction or 'ALL'}|{unit or 'ALL'}|"
             f"{platform_name or 'ALL'}|{str(publication_id or 'ALL')}|{user_scope}"
         )
         now_ts = time.time()
@@ -1009,8 +1016,9 @@ class AnalyticsService:
         """
         is_custom_dates = bool((date_from or date_to) and not (days and days > 0))
         user_scope = str(current_user.id) if (current_user and hasattr(current_user, "id")) else "public"
+        cache_epoch = get_cache_epoch()
         cache_key = (
-            f"{days or 0}|{secretaria or 'ALL'}|{direction or 'ALL'}|{unit or 'ALL'}|"
+            f"{cache_epoch}|{days or 0}|{secretaria or 'ALL'}|{direction or 'ALL'}|{unit or 'ALL'}|"
             f"{platform_name or 'ALL'}|{str(publication_id or 'ALL')}|{search or ''}|"
             f"{participation_status or 'ALL'}|{page}|{page_size}|{user_scope}"
         )

@@ -71,7 +71,7 @@ services:
       target: production
     container_name: gamea_celery_worker_prod
     restart: always
-    command: celery -A workers.celery_app worker -l info --concurrency=4 -E
+    command: celery -A workers.celery_app worker -l info --concurrency=4 -Q celery,default,sync_jobs -E
     env_file:
       - .env.production
     volumes:

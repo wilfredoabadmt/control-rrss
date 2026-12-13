@@ -327,3 +327,39 @@ class ConnectorsDiagnosticResponse(BaseModel):
     system_env: str
     all_operational: bool
     total_missing_variables: int
+
+
+class AutoCapturedReactionItem(BaseModel):
+    author_name: str = Field(..., min_length=1, max_length=250)
+    profile_url: str | None = Field(default=None, max_length=500)
+    reaction_type: str = Field(default="LIKE", max_length=30)
+
+
+class AutoCapturedCommentItem(BaseModel):
+    author_name: str = Field(..., min_length=1, max_length=250)
+    profile_url: str | None = Field(default=None, max_length=500)
+    comment_text: str = Field(default="", max_length=4000)
+
+
+class AutoCapturePostRequest(BaseModel):
+    publication_id: uuid.UUID | None = Field(default=None, description="UUID de publicación existente (opcional si se envía post_url)")
+    post_url: str | None = Field(default=None, max_length=500, description="URL pública del post en Facebook o TikTok")
+    post_title: str | None = Field(default=None, max_length=500, description="Título o texto de contexto del post")
+    platform: str = Field(default="FACEBOOK", description="FACEBOOK o TIKTOK")
+    reactions: list[AutoCapturedReactionItem] = Field(default_factory=list)
+    comments: list[AutoCapturedCommentItem] = Field(default_factory=list)
+
+
+class AutoCapturePostResponse(BaseModel):
+    success: bool
+    message: str
+    publication_id: uuid.UUID
+    reactions_received: int
+    reactions_matched: int
+    comments_received: int
+    comments_matched: int
+    citizen_comments_saved: int
+    matched_employees: list[MatchedEmployeeItem] = Field(default_factory=list)
+    matched_comment_employees: list[MatchedEmployeeCommentItem] = Field(default_factory=list)
+    unmatched_names: list[str] = Field(default_factory=list)
+    ambiguous_names: list[str] = Field(default_factory=list)

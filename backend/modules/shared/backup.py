@@ -28,7 +28,7 @@ class DatabaseBackupService:
         Retorna: (ruta_archivo, sha256_hash, tamaño_bytes)
         """
         if backup_dir is None:
-            backup_dir = Path("backups")
+            backup_dir = Path("/backups") if Path("/backups").exists() else Path("backups")
         backup_dir.mkdir(parents=True, exist_ok=True)
 
         now_str = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")

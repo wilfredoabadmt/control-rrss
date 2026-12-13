@@ -2,7 +2,9 @@
 Configuración Global de Pytest y Fixtures Compartidos — GAMEA Social Monitor
 """
 
+import pytest
 import pytest_asyncio
+from core.cache import invalidate_all_caches
 from database import Base
 import core.audit.models  # noqa: F401
 import modules.iam.models  # noqa: F401
@@ -15,6 +17,13 @@ import modules.reporting.models  # noqa: F401
 import modules.monitoring.models  # noqa: F401
 from modules.social_accounts.seed import seed_social_platforms
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+
+@pytest.fixture(autouse=True)
+def _reset_caches_between_tests():
+    invalidate_all_caches()
+    yield
+    invalidate_all_caches()
 
 
 @pytest_asyncio.fixture
