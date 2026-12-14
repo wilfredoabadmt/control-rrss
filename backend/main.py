@@ -422,6 +422,16 @@ async def root(request: Request) -> Any:
     }
 
 
+@app.get("/tiktokPrZOY8UGidFnoXsdk6tmuUopghytEcYc.txt", tags=["Root"], include_in_schema=False)
+async def tiktok_verification():
+    """Ruta explícita para verificación de TikTok sin CSP restrictiva."""
+    return FileResponse(
+        str(STATIC_DIR / "tiktokPrZOY8UGidFnoXsdk6tmuUopghytEcYc.txt"),
+        media_type="text/plain",
+        headers={"Content-Security-Policy": ""}
+    )
+
+
 # -----------------------------------------------------------------------------
 # Registro de Routers de Módulos
 # -----------------------------------------------------------------------------
