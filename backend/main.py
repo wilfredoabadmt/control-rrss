@@ -402,9 +402,10 @@ async def health_readiness() -> JSONResponse:
 
 @app.api_route("/", methods=["GET", "HEAD"], tags=["Root"])
 async def root(request: Request) -> Any:
-    """Raíz del servicio: entrega la SPA de React a navegadores o JSON a clientes API."""
+    """Raíz del servicio: entrega la SPA de React por defecto o JSON a clientes API explícitos."""
     accept = request.headers.get("accept", "")
-    if "text/html" in accept and (STATIC_DIR / "index.html").exists():
+    wants_json = "application/json" in accept and "text/html" not in accept
+    if not wants_json and (STATIC_DIR / "index.html").exists():
         return FileResponse(
             str(STATIC_DIR / "index.html"),
             headers={
