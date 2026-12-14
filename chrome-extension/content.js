@@ -83,19 +83,162 @@ window.__gameaCapturePostData = async function () {
     }
   } else {
     // TikTok: capturar comentarios visibles del video abierto
-    const ttItems = document.querySelectorAll('[data-e2e="comment-item"], [class*="CommentItemContainer"]');
-    for (const item of ttItems) {
-      const userLink = item.querySelector('a[href*="/@"], [data-e2e="comment-username-1"]');
-      if (!userLink) continue;
-      const authorName = (userLink.innerText || '').trim();
-      const profileUrl = userLink.href || '';
-      const textNode = item.querySelector('[data-e2e="comment-level-1"], p');
-      const commentText = (textNode ? textNode.innerText : '').trim();
-      if (!authorName) continue;
-      const key = `${authorName.toLowerCase()}|${commentText.slice(0, 80)}`;
+    // Soporte para videos normales y Reels (estructuras diferentes de DOM)
+    await sleep(500); // Espera adicional para cargar dinámicamente los comentarios
+
+    // Detectar si estamos viendo un Reel vs video normal
+    const isReel = /(reel|tiktok\/video\/)(\/|$)/i.test(href) || document.querySelector('video[style*="object-fit:contain"]') !== null;
+
+    const extractCommentData = (item, authorName, profileUrl, commentText) => {
+      if (!authorName || authorName.length < 2) return null;
+      const safeName = authorName.replace(/[^\w\s@.-]/g, '').trim();
+      const safeText = (commentText || '').trim();
+      const key = `${safeName.toLowerCase()}|${safeText.slice(0, 80)}`;
       if (!seenComm.has(key)) {
         seenComm.add(key);
-        comments.push({ author_name: authorName, profile_url: profileUrl, comment_text: commentText });
+        return { author_name: safeName, profile_url: profileUrl, comment_text: safeText };
+      }
+      return null;
+    };
+
+    if (isReel) {
+      // === CAPTURA PARA REELS ===
+      // Los Reels tienen estructura diferente - los comentarios suelen estar en scroll horizontal o modal
+      const reelSelectors = [
+        '[data-e2e="comment-item"]',
+        '[class*="comment-item"]',
+        '.comment-item-wrap',
+        'div[role="listitem"] .comment',
+        '[data-testid="comment-item"]',
+      ];
+
+      for (const sel of reelSelectors) {
+        const reelItems = document.querySelectorAll(sel);
+        for (const item of reelItems) {
+          // Buscar nombre de usuario en múltiples patrones
+          let authorName = '';
+          let profileUrl = '';
+
+          // Patrón 1: texto del usuario sigue un enlace @
+          const userLinks = item.querySelectorAll('a[href*="@"]');
+          for (const ul of userLinks) {
+            const linkText = (ul.innerText || '').trim();
+            if (linkText && linkText.length > 1 && linkText.length < 50) {
+              authorName = linkText;
+              profileUrl = ul.href;
+              break;
+            }
+          }
+
+          // Patrón 2: div con clase de autor
+          if (!authorName) {
+            const authorDiv = item.querySelector('[class*="author"], [class*="user-name"], .eo1og1y5');
+            if (authorDiv) {
+              authorName = (authorDiv.innerText || '').trim();
+              const parentLink = authorDiv.closest('a');
+              if (parentLink) profileUrl = parentLink.href;
+            }
+          }
+
+          // Patrón 3: span con nombre directo
+          if (!authorName) {
+            const spans = item.querySelectorAll('span');
+            for (const sp of spans) {
+              const txt = (sp.textContent || '').trim();
+              if (txt && /^\S/.test(txt) && txt.length > 1 && txt.length < 50 && !['me gusta', 'responder', 'compartir', 'ver más'].includes(txt.toLowerCase())) {
+                authorName = txt;
+                const parentLink = sp.closest('a');
+                if (parentLink && parentLink.href.includes('@')) {
+                  profileUrl = parentLink.href;
+                }
+                break;
+              }
+            }
+          }
+
+          // Buscar texto del comentario
+          let commentText = '';
+          const textSelectors = ['[data-e2e="comment-text"]', '.comment-text', '.eo1og1y5', '[class*="comment-body"]'];
+          for (const ts of textSelectors) {
+            const txtEl = item.querySelector(ts);
+            if (txtEl) {
+              commentText = txtEl.innerText || txtEl.textContent || '';
+              break;
+            }
+          }
+
+          // Fallback: buscar texto descartando botones
+          if (!commentText) {
+            const allSpans = item.querySelectorAll('div span, span span, p, div');
+            for (const el of allSpans) {
+              const txt = (el.textContent || '').trim();
+              if (txt && txt.length > 3 && txt.length < 300 && !/^(me gusta|responder|compartir|ver más|\d+ seg|\d+ hr|\d+ min)$/i.test(txt)) {
+                const hasButtonAncestor = el.closest('[data-e2e="comment-button"], .like-button, .reply-button');
+                if (!hasButtonAncestor) {
+                  commentText = txt;
+                  break;
+                }
+              }
+            }
+          }
+
+          const result = extractCommentData(item, authorName, profileUrl, commentText);
+          if (result) {
+            comments.push(result);
+          }
+        }
+        if (reelItems.length > 0) break; // Solo necesitamos una selección que funcione
+      }
+    } else {
+      // === CAPTURA PARA VIDEOS NORMALES ===
+      // Estructura estándar de TikTok con data-e2e attributes
+      const ttItems = document.querySelectorAll('[data-e2e="comment-item"], [class*="CommentItemContainer"]');
+
+      for (const item of ttItems) {
+        let authorName = '';
+        let profileUrl = '';
+
+        // Nombre de usuario
+        const userLink = item.querySelector('a[href*="/@"], [data-e2e="comment-username-1"]');
+        if (userLink) {
+          authorName = (userLink.innerText || '').trim();
+          profileUrl = userLink.href || '';
+        } else {
+          // Fallback: buscar en texto
+          const nameSpans = item.querySelectorAll('span, div');
+          for (const span of nameSpans) {
+            const txt = (span.innerText || '').trim();
+            if (txt && txt.length > 1 && txt.length < 50 && !['me gusta', 'responder', 'compartir'].includes(txt.toLowerCase())) {
+              const parentA = span.closest('a');
+              if (parentA && parentA.href.includes('@')) {
+                authorName = txt;
+                profileUrl = parentA.href;
+                break;
+              }
+            }
+          }
+        }
+
+        // Texto del comentario
+        let commentText = '';
+        const textElem = item.querySelector('[data-e2e="comment-level-1"], .comment-text');
+        if (textElem) {
+          commentText = textElem.innerText || '';
+        } else {
+          const divs = item.querySelectorAll('div');
+          for (const div of divs) {
+            const txt = (div.innerText || '').trim();
+            if (txt && txt !== authorName && txt.length > 3 && !/^(me gusta|responder|compartir)$/i.test(txt)) {
+              commentText = txt;
+              break;
+            }
+          }
+        }
+
+        const result = extractCommentData(item, authorName, profileUrl, commentText);
+        if (result) {
+          comments.push(result);
+        }
       }
     }
   }
