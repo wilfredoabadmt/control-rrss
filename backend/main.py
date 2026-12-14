@@ -428,7 +428,12 @@ async def tiktok_verification():
     return FileResponse(
         str(STATIC_DIR / "tiktokPrZOY8UGidFnoXsdk6tmuUopghytEcYc.txt"),
         media_type="text/plain",
-        headers={"Content-Security-Policy": ""}
+        headers={
+            "Content-Security-Policy": "",
+            "X-Frame-Options": "",
+            "X-XSS-Protection": "0",
+            "X-Content-Type-Options": "nosniff"
+        }
     )
 
 
