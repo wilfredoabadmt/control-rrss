@@ -400,7 +400,7 @@ async def health_readiness() -> JSONResponse:
     )
 
 
-@app.get("/", tags=["Root"])
+@app.api_route("/", methods=["GET", "HEAD"], tags=["Root"])
 async def root(request: Request) -> Any:
     """Raíz del servicio: entrega la SPA de React a navegadores o JSON a clientes API."""
     accept = request.headers.get("accept", "")
@@ -498,7 +498,9 @@ if (STATIC_DIR / "index.html").exists():
             return FileResponse(str(fav), media_type="image/svg+xml")
         return Response(status_code=204)
 
-    @app.get("/{full_path:path}", include_in_schema=False)
+    @app.api_route(
+        "/{full_path:path}", methods=["GET", "HEAD"], include_in_schema=False
+    )
     async def spa_fallback(full_path: str):
         # Evitar interceptar rutas reservadas de backend
         if (
