@@ -137,6 +137,8 @@ class ActivityMatrixPersonPost(BaseModel):
     comment_created_at: datetime | None = None
     verification_status: str = Field(default="NOT_FOUND", description="CONFIRMED, OBSERVED, API_RESTRICTED, NOT_FOUND")
     epistemic_status_display: str
+    capture_source: str | None = Field(default=None, description="Origen de la captura: EXTENSION_AUTO_CAPTURE, SCRAPER, MANUAL, BATCH_PARSE")
+    capture_method: str | None = Field(default=None, description="Método: POLLING, MANUAL_IMPORT, EXTENSION_AUTO_CAPTURE, BATCH_PARSE")
 
 
 class ActivityMatrixRow(BaseModel):
@@ -363,3 +365,39 @@ class AutoCapturePostResponse(BaseModel):
     matched_comment_employees: list[MatchedEmployeeCommentItem] = Field(default_factory=list)
     unmatched_names: list[str] = Field(default_factory=list)
     ambiguous_names: list[str] = Field(default_factory=list)
+
+
+class CaptureSourceItem(BaseModel):
+    """Origen puede ser: EXTENSION_AUTO_CAPTURE, SCRAPER, MANUAL, BATCH_PARSE, POLLING, WEBHOOK, BACKFILL"""
+    name: str = Field(..., description="Nombre del origen de captura")
+    icon: str = Field(..., description="Icono representativo (chrome, package, edit3, etc.)")
+    color: str = Field(..., description="Color hex para visualización")
+
+
+class CaptureHistoryItem(BaseModel):
+    """Registro de una captura automática para auditoría y historial"""
+    id: uuid.UUID = Field(..., description="UUID único del registro de captura")
+    captured_at: datetime = Field(..., description="Timestamp de cuándo se realizó la captura")
+    platform: str = Field(..., description="Plataforma: FACEBOOK o TIKTOK")
+    platform_display: str = Field(..., description="Nombre legible de la plataforma")
+    post_url: str | None = Field(default=None, description="URL de la publicación")
+    post_title: str | None = Field(default=None, description="Título o extracto del post")
+    publication_id: uuid.UUID | None = Field(default=None, description="ID de publicación en el sistema")
+    capture_source: str = Field(..., description="Origen: EXTENSION_AUTO_CAPTURE, SCRAPER, MANUAL, BATCH_PARSE, POLLING, WEBHOOK, BACKFILL")
+    capture_method: str = Field(..., description="Método: POLLING, MANUAL_IMPORT, EXTENSION_AUTO_CAPTURE, BATCH_PARSE, WEBHOOK, BACKFILL")
+    source_platform_id: uuid.UUID | None = Field(default=None, description="ID de la cuenta de plataforma")
+    interaction_count: int = Field(default=0, description="Total de interacciones capturadas")
+    reaction_count: int = Field(default=0, description="Total de reacciones")
+    comment_count: int = Field(default=0, description="Total de comentarios")
+    employee_matched_count: int = Field(default=0, description="Funcionarios identificados en la captura")
+    status: str = Field(..., description="Estado: COMPLETED, FAILED, RUNNING, PENDING")
+
+
+class CaptureHistoryResponse(BaseModel):
+    total_captures: int
+    total_interactions: int
+    total_reactions: int
+    total_comments: int
+    total_matched_employees: int
+    capture_sources: list[CaptureSourceItem]
+    captures: list[CaptureHistoryItem] = Field(default_factory=list)

@@ -4,6 +4,7 @@ import {
   AlertCircle,
   CheckCircle,
   CheckSquare,
+  Chrome,
   Edit3,
   ExternalLink,
   Facebook,
@@ -11,6 +12,7 @@ import {
   Filter,
   Layers,
   MessageCircle,
+  Package,
   Play,
   Plus,
   RefreshCw,
@@ -72,14 +74,34 @@ export const CARGOS_GAMEA = [
   'Personal Técnico Especializado',
 ];
 
+// Interface para historial de capturas automáticas
+interface CaptureHistoryItem {
+  id: string;
+  platform: string;
+  post_url?: string;
+  post_title: string;
+  captured_at: string;
+  capture_source: string;
+  interactions: {
+    type: 'reaction' | 'comment';
+    data: {
+      author_name: string;
+      profile_url?: string;
+      text?: string;
+      reaction_type?: string;
+    }[];
+  }[];
+}
+
 export const MonitoringHubPage: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'matrix' | 'audience' | 'connectors'>('matrix');
+  const [activeTab, setActiveTab] = useState<'matrix' | 'audience' | 'connectors' | 'capture_history'>('matrix');
 
   // Estados de datos
   const [matrixData, setMatrixData] = useState<ActivityMatrixResponse | null>(null);
   const [audienceList, setAudienceList] = useState<MonitoredPerson[]>([]);
   const [connectorConfigs, setConnectorConfigs] = useState<ConnectorConfigItem[]>([]);
   const [diagResponse, setDiagResponse] = useState<ConnectorsDiagnosticResponse | null>(null);
+  const [captureHistory, setCaptureHistory] = useState<CaptureHistoryItem[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
@@ -1091,10 +1113,30 @@ export const MonitoringHubPage: React.FC = () => {
                                   color: 'var(--text-main)',
                                 }}
                               >
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px', color: '#c084fc', fontSize: '0.72rem', fontWeight: 600 }}>
-                                  <MessageCircle size={12} /> Comentario detectado
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px', flexWrap: 'wrap' }}>
+                                  <MessageCircle size={12} />
+                                  <span style={{ color: post.platform === 'TIKTOK' ? '#f43f5e' : '#60a5fa', fontSize: '0.72rem', fontWeight: 600 }}>
+                                    Comentario capturado
+                                  </span>
+                                  {post.capture_source === 'EXTENSION_AUTO_CAPTURE' && (
+                                    <span title="Captura automática desde extensión Chrome" style={{ display: 'inline-flex', alignItems: 'center', gap: '2px', background: 'rgba(99, 102, 241, 0.2)', color: '#a78bfa', borderRadius: '3px', padding: '2px 6px', fontSize: '0.65rem' }}>
+                                      <Chrome size={10} /> Ext
+                                    </span>
+                                  )}
+                                  {post.capture_source === 'SCRAPER' && (
+                                    <span title="Captura automática por scraper" style={{ display: 'inline-flex', alignItems: 'center', gap: '2px', background: 'rgba(59, 166, 137, 0.2)', color: '#34d399', borderRadius: '3px', padding: '2px 6px', fontSize: '0.65rem' }}>
+                                      <Package size={10} /> Scraper
+                                    </span>
+                                  )}
+                                  {post.capture_source === 'MANUAL' && (
+                                    <span title="Captura manual por analista" style={{ display: 'inline-flex', alignItems: 'center', gap: '2px', background: 'rgba(245, 158, 11, 0.2)', color: '#fbbf24', borderRadius: '3px', padding: '2px 6px', fontSize: '0.65rem' }}>
+                                      <Edit3 size={10} /> Manual
+                                    </span>
+                                  )}
                                 </div>
-                                <div>"{post.comment_text}"</div>
+                                <div style={post.platform === 'TIKTOK' ? { borderLeft: '3px solid #f43f5e', padding: '4px 8px', marginTop: '4px' } : {}}>
+                                  "{post.comment_text}"
+                                </div>
                               </div>
                             ) : (
                               <span style={{ color: 'var(--text-faint)', fontSize: '0.78rem' }}>Sin comentario</span>

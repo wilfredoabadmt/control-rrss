@@ -283,6 +283,8 @@ export interface ActivityMatrixPersonPost {
   comment_created_at?: string;
   verification_status: string;
   epistemic_status_display: string;
+  capture_source?: string;
+  capture_method?: string;
 }
 
 export interface ActivityMatrixRow {
@@ -314,6 +316,63 @@ export interface ActivityMatrixSummary {
 export interface ActivityMatrixResponse {
   summary: ActivityMatrixSummary;
   rows: ActivityMatrixRow[];
+}
+
+// ---------------------------------------------------------------------------
+// Tipos para Historial de Capturas Automáticas (Auditoría y Trazabilidad)
+// ---------------------------------------------------------------------------
+
+export enum CaptureSource {
+  EXTENSION_AUTO_CAPTURE = 'EXTENSION_AUTO_CAPTURE',
+  SCRAPER = 'SCRAPER',
+  MANUAL = 'MANUAL',
+  BATCH_PARSE = 'BATCH_PARSE',
+  POLLING = 'POLLING',
+  WEBHOOK = 'WEBHOOK',
+  BACKFILL = 'BACKFILL',
+}
+
+export enum CaptureMethod {
+  WEBHOOK = 'WEBHOOK',
+  POLLING = 'POLLING',
+  MANUAL_IMPORT = 'MANUAL_IMPORT',
+  BACKFILL = 'BACKFILL',
+  EXTENSION_AUTO_CAPTURE = 'EXTENSION_AUTO_CAPTURE',
+  BATCH_PARSE = 'BATCH_PARSE',
+  SCRAPER = 'SCRAPER',
+}
+
+export interface CaptureSourceItem {
+  value: CaptureSource;
+  label: string;
+  icon: string;
+  color: string;
+}
+
+export interface CaptureHistoryItem {
+  id: string;
+  captured_at: string;
+  platform: SocialPlatformType;
+  post_url?: string;
+  post_title: string;
+  publication_id?: string;
+  capture_source: CaptureSource;
+  capture_method: CaptureMethod;
+  interaction_count: number;
+  reaction_count: number;
+  comment_count: number;
+  employee_matched_count: number;
+  status: string;
+}
+
+export interface CaptureHistoryResponse {
+  total_captures: number;
+  total_interactions: number;
+  total_reactions: number;
+  total_comments: number;
+  total_matched_employees: number;
+  capture_sources: CaptureSourceItem[];
+  captures: CaptureHistoryItem[];
 }
 
 

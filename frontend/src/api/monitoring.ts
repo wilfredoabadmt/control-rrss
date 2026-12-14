@@ -1,6 +1,8 @@
 import { apiClient } from './client';
 import {
   ActivityMatrixResponse,
+  CaptureHistoryResponse,
+  CaptureSourceItem,
   ConnectorConfigItem,
   ConnectorConfigsResponse,
   ConnectorsDiagnosticResponse,
@@ -123,6 +125,18 @@ export const monitoringApi = {
     verification_status: string;
   }> => {
     const res = await apiClient.post('/monitoring/hub/verify-employee-activity', data);
+    return res.data;
+  },
+
+  // 7. Historial de Capturas Automáticas (Auditoría y Trazabilidad)
+  getCaptureHistory: async (params?: {
+    platform?: string;
+    capture_source?: string;
+    capture_method?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<CaptureHistoryResponse> => {
+    const res = await apiClient.get<CaptureHistoryResponse>('/monitoring/hub/capture-history', { params });
     return res.data;
   },
 

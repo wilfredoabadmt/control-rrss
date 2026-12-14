@@ -17,6 +17,7 @@ from modules.monitoring.schemas import (
     ActivityMatrixResponse,
     AutoCapturePostRequest,
     AutoCapturePostResponse,
+    CaptureHistoryResponse,
     ConnectorConfigsResponse,
     ConnectorConfigUpdateRequest,
     ConnectorsDiagnosticResponse,
@@ -319,6 +320,34 @@ async def auto_capture_post(
 ):
     return await MonitoringHubService.auto_capture_post(db, req, current_user)
 
+
+# -----------------------------------------------------------------------------
+# 5. Historial de Capturas Automáticas (Auditoría y Trazabilidad)
+# -----------------------------------------------------------------------------
+
+@monitoring_router.get(
+    "/hub/capture-history",
+    response_model=CaptureHistoryResponse,
+    summary="Obtener historial de capturas automáticas (extensión, scraper, polling)",
+)
+async def get_capture_history(
+    platform: str | None = Query(None, description="Filtrar por plataforma: FACEBOOK, TIKTOK, ALL"),
+    capture_source: str | None = Query(None, description="Filtrar por origen: EXTENSION_AUTO_CAPTURE, SCRAPER, MANUAL, BATCH_PARSE"),
+    capture_method: str | None = Query(None, description="Filtrar por método de captura"),
+    limit: int = Query(100, ge=1, le=500, description="Límite de registros a devolver"),
+    offset: int = Query(0, ge=0, description="Offset para paginación"),
+    db: AsyncSession = Depends(get_async_db),
+    current_user: User = Depends(get_current_user),
+):
+    return await MonitoringHubService.get_capture_history(
+        db=db,
+        platform=platform,
+        capture_source=capture_source,
+        capture_method=capture_method,
+        limit=limit,
+        offset=offset,
+        current_user=current_user,
+    )
 
 
 # -----------------------------------------------------------------------------

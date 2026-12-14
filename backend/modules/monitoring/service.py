@@ -42,6 +42,9 @@ from modules.monitoring.schemas import (
     ActivityMatrixSummary,
     AutoCapturePostRequest,
     AutoCapturePostResponse,
+    CaptureHistoryResponse,
+    CaptureHistoryItem,
+    CaptureSourceItem,
     ConnectorConfigItem,
     ConnectorConfigUpdateRequest,
     ConnectorDiagnosticDetail,
@@ -2129,6 +2132,7 @@ class MonitoringHubService:
                 comment_date: datetime | None = None
                 shared_found: bool = False
                 verif_status = "NOT_FOUND"
+                capture_source_found: str | None = None
 
                 for m in matched_for_pub:
                     # Reacción
@@ -2159,6 +2163,19 @@ class MonitoringHubService:
                         # Hay interacción observada en la API pero sin verificación formal:
                         # se tipifica como OBSERVADO (nunca como "Confirmado" — Principio V).
                         verif_status = "OBSERVED"
+
+                    # Determinar capture source y method
+                    if not capture_source_found:
+                        if m.capture_method == "MANUAL_IMPORT" and hasattr(m, 'raw_payload_ref') and m.raw_payload_ref and "EXTENSION_AUTO_CAPTURE" in (m.raw_payload_ref or ""):
+                            capture_source_found = "EXTENSION_AUTO_CAPTURE"
+                        elif m.capture_method == "BATCH_PARSE":
+                            capture_source_found = "BATCH_PARSE"
+                        elif m.capture_method == "POLLING":
+                            capture_source_found = "SCRAPER"
+                        else:
+                            capture_source_found = m.capture_method if m.capture_method else "UNKNOWN"
+                        if capture_source_found == "MANUAL_IMPORT":
+                            capture_source_found = "MANUAL"
 
                 # Si está confirmado formalmente y no es comentario ni compartido, es una reacción confirmada
                 if not reaction_found and not comment_found and not shared_found:
@@ -2208,6 +2225,8 @@ class MonitoringHubService:
                         comment_created_at=comment_date,
                         verification_status=verif_status,
                         epistemic_status_display=epistemic_display,
+                        capture_source=capture_source_found,
+                        capture_method=capture_source_found,  # Using same value for backwards compatibility
                     )
                 )
 
@@ -2279,6 +2298,160 @@ class MonitoringHubService:
         # Guardar en caché en memoria para subsecuentes consultas casi instantáneas (0ms)
         _activity_matrix_cache[cache_key] = (now_ts, result_matrix)
         return result_matrix
+
+    # -------------------------------------------------------------------------
+    # 4. Historial de Capturas Automáticas (Auditoría y Trazabilidad)
+    # -------------------------------------------------------------------------
+
+    @staticmethod
+    async def get_capture_history(
+        db: AsyncSession,
+        platform: str | None = None,
+        capture_source: str | None = None,
+        capture_method: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+        current_user: User | None = None,
+    ) -> CaptureHistoryResponse:
+        """
+        Obtiene el historial de capturas automáticas (extensiones, scrapers, polling manual).
+        Trazabilidad completa de interacciones capturadas con origen determinado.
+        """
+        from modules.publications.schemas import PublicationBrief
+
+        capture_sources_config = [
+            CaptureSourceItem(name="EXTENSION_AUTO_CAPTURE", icon="chrome", color="#4285F4", description="Extensión Chrome/Edge - Capturas 1-click"),
+            CaptureSourceItem(name="SCRAPER", icon="package", color="#F28526", description="Scraper automático - Captura programada"),
+            CaptureSourceItem(name="MANUAL", icon="edit3", color="#34A853", description="Captura manual - Importación manual"),
+            CaptureSourceItem(name="BATCH_PARSE", icon="workflow", color="#EA4335", description="Batch parse - Lote de datos"),
+            CaptureSourceItem(name="POLLING", icon="refresh-cw", color="#FBBC06", description="Polling - Sincronización automática"),
+            CaptureSourceItem(name="WEBHOOK", icon="cloud", color="#9C27B0", description="Webhook - Evento en tiempo real"),
+            CaptureSourceItem(name="BACKFILL", icon="history", color="#607D8B", description="Backfill - Recuperación histórica"),
+        ]
+
+        # Construir consulta principal sobre ExternalSyncJob y Interaction
+        stmt = (
+            select(
+                ExternalSyncJob,
+                func.count(Interaction.id).label("interaction_count"),
+                func.count(Interaction.id).filter(
+                    Interaction.interaction_type == "LIKE"
+                ).label("reaction_count"),
+                func.count(Interaction.id).filter(
+                    Interaction.interaction_type == "COMMENT"
+                ).label("comment_count"),
+            )
+            .select_from(ExternalSyncJob)
+            .outerjoin(
+                Interaction,
+                and_(
+                    Interaction.publication_id == ExternalSyncJob.institutional_account_id,
+                    Interaction.captured_at >= ExternalSyncJob.started_at,
+                ),
+            )
+            .group_by(ExternalSyncJob.id)
+            .order_by(ExternalSyncJob.started_at.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+
+        # Filtrar por plataforma si se especifica
+        if platform and platform.upper() != "ALL":
+            stmt = stmt.join(SocialPlatform).where(SocialPlatform.name == platform.upper())
+
+        results = list((await db.execute(stmt)).all())
+
+        total_interactions = 0
+        total_reactions = 0
+        total_comments = 0
+        captures: list[CaptureHistoryItem] = []
+
+        for row in results:
+            sync_job: ExternalSyncJob = row[0]
+            interaction_count = row[1] or 0
+            reaction_count = row[2] or 0
+            comment_count = row[3] or 0
+
+            total_interactions += interaction_count
+            total_reactions += reaction_count
+            total_comments += comment_count
+
+            # Determinar capture_source y capture_method
+            capture_source_val = "POLLING"  # valor por defecto
+            capture_method_val = "POLLING"
+
+            if sync_job.job_type == "FETCH_POSTS":
+                if "EXTENSION" in sync_job.api_version or sync_job.status == "COMPLETED":
+                    capture_source_val = "EXTENSION_AUTO_CAPTURE"
+                    capture_method_val = "EXTENSION_AUTO_CAPTURE"
+                else:
+                    capture_source_val = "SCRAPER"
+                    capture_method_val = "SCRAPER"
+            elif sync_job.status == "COMPLETED":
+                if sync_job.records_created > sync_job.records_processed // 2:
+                    capture_source_val = "BATCH_PARSE"
+                    capture_method_val = "BATCH_PARSE"
+                else:
+                    capture_source_val = "POLLING"
+                    capture_method_val = "POLLING"
+
+            # Obtener información de la publicación
+            stmt_pub = (
+                select(Publication)
+                .options(selectinload(Publication.platform))
+                .where(Publication.id == sync_job.institutional_account_id)
+            )
+            pub = (await db.execute(stmt_pub)).scalar_one_or_none()
+
+            # Contar funcionarios identificados
+            if pub:
+                stmt_verifications = (
+                    select(func.count(Verification.id))
+                    .where(
+                        Verification.interaction_id.in_(
+                            select(Interaction.id).where(
+                                Interaction.publication_id == pub.id
+                            )
+                        )
+                    )
+                )
+                matched_employee_count = (await db.execute(stmt_verifications)).scalar() or 0
+            else:
+                matched_employee_count = 0
+
+            # Buscar post_url en las verificaciones o interactions
+            post_url_val = None
+            if pub and pub.post_url:
+                post_url_val = pub.post_url
+
+            capture_item = CaptureHistoryItem(
+                id=sync_job.id,
+                captured_at=sync_job.started_at,
+                platform=sync_job.platform_id.name if sync_job.platform_id else "UNKNOWN",
+                platform_display=(sync_job.institutional_account_id.name if sync_job.institutional_account_id else "N/A"),
+                post_url=post_url_val,
+                post_title=(sync_job.institutional_account_id.display_name if sync_job.institutional_account_id else "Sin título"),
+                publication_id=sync_job.institutional_account_id,
+                capture_source=capture_source_val,
+                capture_method=capture_method_val,
+                source_platform_id=sync_job.platform_id,
+                interaction_count=interaction_count,
+                reaction_count=reaction_count,
+                comment_count=comment_count,
+                employee_matched_count=matched_employee_count,
+                status=sync_job.status,
+            )
+            captures.append(capture_item)
+
+        return CaptureHistoryResponse(
+            total_captures=len(captures),
+            total_interactions=total_interactions,
+            total_reactions=total_reactions,
+            total_comments=total_comments,
+            total_matched_employees=sum(c.employee_matched_count for c in captures),
+            capture_sources=capture_sources_config,
+            captures=captures,
+        )
 
     # -------------------------------------------------------------------------
     # 5. Exportación Oficial en Excel (.xlsx) para Autoridades
