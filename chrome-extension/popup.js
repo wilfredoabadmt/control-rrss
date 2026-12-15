@@ -91,14 +91,19 @@ captureBtn.addEventListener('click', async () => {
     const d = (result && result.diagnostic) || {};
 
     if (!result || (!result.reactions.length && !result.comments.length)) {
+      let detail = `Diagnóstico: ${d.platform || 'desconocido'}, ${d.dialogs || 0} diálogos, ${d.reactionLinks || 0} reacciones y ${d.commentBlocks || 0} bloques de comentarios (${d.commentBlocksWithAuthor || 0} con autor.`;
+
+      // Mensaje específico para Reels cuando el diálogo no se abre pero hay reacciones visibles
+      if (d.platform === 'FACEBOOK' && d.reactionDialogOpen === false && d.reactionLinks > 0) {
+        detail += `. En Reels, las reacciones están visibles en el DOM sin necesidad de abrir el diálogo.`;
+      }
+
       const dialogState =
-        d.platform === 'FACEBOOK'
+        d.platform === 'FACEBOOK' && d.reactionDialogOpen !== false
           ? `, diálogo de reacciones ${d.reactionDialogOpen ? 'abierto' : 'no abierto'}`
           : '';
-      const detail =
-        `Diagnóstico: ${d.platform || 'desconocido'}, ${d.dialogs || 0} diálogos, ` +
-        `${d.reactionLinks || 0} reacciones y ${d.commentBlocks || 0} bloques de comentarios ` +
-        `(${d.commentBlocksWithAuthor || 0} con autor${dialogState}).`;
+      detail += dialogState;
+
       const sample =
         !d.commentBlocksWithAuthor && Array.isArray(d.sampleLinks) && d.sampleLinks.length
           ? ` Enlaces vistos: ${d.sampleLinks.slice(0, 2).join(' | ')}`

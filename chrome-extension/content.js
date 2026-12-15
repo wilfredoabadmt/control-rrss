@@ -80,6 +80,7 @@ window.__gameaCapturePostData = async function () {
     }
 
     // Estrategia 3: Para posts/reels normales - buscar contenedores que muestren reacciones sin abrir diálogo
+    // En Reels, las reacciones pueden estar visibles directamente en el DOM sin necesidad de abrir el modal
     if (!best && !isTikTok) {
       // Buscar contenedores de reacciones que tengan elementos con nombres
       const reelReactionContainers = [
@@ -95,7 +96,8 @@ window.__gameaCapturePostData = async function () {
         for (const link of nameLinks) {
           const name = (link.innerText || '').replace(/\s+/g, ' ').trim();
           if (name && name.length >= 2 && name.length <= 50 && !likeOnly.test(name)) {
-            // Encontramos un nombre de reaccionante en la vista - podemos extraer
+            // Encontramos un nombre de reaccionante en la vista - las reacciones están visibles
+            // No necesitamos abrir el diálogo, simplemente retornamos true para continuar con la extracción
             return true;
           }
         }
@@ -122,8 +124,6 @@ window.__gameaCapturePostData = async function () {
   }
 
   if (!isTikTok) {
-    diagnostic.reactionDialogOpen = await openReactionDialogIfNeeded();
-
     // 1. Si hay un modal abierto (dialog de reacciones en Facebook), hacer auto-scroll breve para cargar la lista
     const dialogs = Array.from(document.querySelectorAll('[role="dialog"]'));
     for (const dlg of dialogs) {
@@ -150,8 +150,13 @@ window.__gameaCapturePostData = async function () {
       });
     diagnostic.dialogs = dialogs.length;
 
+    // Intentar abrir el diálogo de reacciones si no está abierto
+    // Esto puede fallar en Reels, pero es importante intentarlo
+    diagnostic.reactionDialogOpen = await openReactionDialogIfNeeded();
+
     // Estrategia extra para reels de Facebook: buscar contenedores de reacciones visibles
     // Los reels muestran las reacciones en una barra lateral o en scroll horizontal
+    // Esta estrategia se ejecuta independientemente de si el diálogo se pudo abrir
     if (isFacebookReel && reactions.length === 0) {
       // En reels, las reacciones pueden estar en diferentes lugares:
       // 1. En un sidebar lateral con avatares visibles
@@ -219,12 +224,16 @@ window.__gameaCapturePostData = async function () {
         }
       }
 
-      diagnostic.reactionDialogOpen = false;
-      diagnostic.reactionLinks = reactions.length;
+      // En Reels, si encontramos reacciones sin abrir el diálogo, marcarlo correctamente
+      if (reactions.length > 0) {
+        diagnostic.reactionDialogOpen = false;
+        diagnostic.reactionLinks = reactions.length;
+      }
     }
 
     // Estrategia de respaldo: si no se pudo abrir diálogo ni encontrar reacciones,
     // buscar enlaces de perfiles en toda la página (útil para reels donde el diálogo no funciona)
+    // Solo ejecutar si no se detectaron reacciones aún
     if (!diagnostic.reactionDialogOpen && reactions.length === 0) {
       // Buscar todos los enlaces de perfiles visibles
       const allProfileLinks = document.querySelectorAll('a[href*="facebook.com/"]:not([href*="posts"]):not([href*="/photo"]):not([href*="permalink.php"])');
@@ -251,27 +260,51 @@ window.__gameaCapturePostData = async function () {
       diagnostic.reactionLinks = reactions.length;
     }
 
-    for (const scope of reactionScopes) {
-      const links = scope.querySelectorAll('a[href*="facebook.com/"], a[href^="/"]');
-      for (const a of links) {
-        // Los enlaces del avatar no tienen texto: quedan descartados en esta validación.
-        const name = (a.innerText || '').replace(/\s+/g, ' ').trim();
-        const url = a.href || '';
-        if (!name || name.length < 3 || name.length > 90) continue;
-        if (/^(me gusta|me encanta|responder|compartir|agregar|seguir|cerrar|todos)$/i.test(name)) continue;
-        if (/\/posts\/|\/photo|\/videos\/|\/watch|comment_id=|permalink\.php/i.test(url)) continue;
+    // Cuando el diálogo de reacciones está abierto, buscar reacciones dentro del mismo
+    // Los diálogos muestran los nombres de quienes reaccionaron con enlaces a sus perfiles
+    if (diagnostic.reactionDialogOpen && reactions.length === 0) {
+      for (const scope of reactionScopes) {
+        const links = scope.querySelectorAll('a[href*="facebook.com/"]:not([href*="posts"]):not([href*="/photo"]):not([href*="/watch"]):not([href*="?comment_id"]):not([href*="permalink"])');
+        for (const a of links) {
+          const name = (a.innerText || '').replace(/\s+/g, ' ').trim();
+          const url = a.href || '';
+          if (!name || name.length < 3 || name.length > 90) continue;
+          if (/^(me gusta|me encanta|responder|compartir|agregar|seguir|cerrar|todos)$/i.test(name)) continue;
 
-        const row = a.closest('div[role="listitem"], div') || a.parentElement;
-        const img = row ? row.querySelector('img[alt], [aria-label]') : null;
-        const rType = inferReactionType(img ? (img.getAttribute('aria-label') || img.getAttribute('alt') || '') : '');
-        const key = `${name.toLowerCase()}|${url}`;
-        if (!seenReact.has(key)) {
-          seenReact.add(key);
-          reactions.push({ author_name: name, profile_url: url, reaction_type: rType });
+          const row = a.closest('div[role="listitem"], div') || a.parentElement;
+          const img = row ? row.querySelector('img[alt], [aria-label]') : null;
+          const rType = inferReactionType(img ? (img.getAttribute('aria-label') || img.getAttribute('alt') || '') : '');
+          const key = `${name.toLowerCase()}|${url}`;
+          if (!seenReact.has(key)) {
+            seenReact.add(key);
+            reactions.push({ author_name: name, profile_url: url, reaction_type: rType });
+          }
         }
       }
+      diagnostic.reactionLinks = reactions.length;
+    } else if (!isFacebookReel) {
+      // Para posts normales (no Reels), intentar extraer reacciones de cualquier scope visible
+      for (const scope of reactionScopes) {
+        const links = scope.querySelectorAll('a[href*="facebook.com/"], a[href^="/"]');
+        for (const a of links) {
+          const name = (a.innerText || '').replace(/\s+/g, ' ').trim();
+          const url = a.href || '';
+          if (!name || name.length < 3 || name.length > 90) continue;
+          if (/^(me gusta|me encanta|responder|compartir|agregar|seguir|cerrar|todos)$/i.test(name)) continue;
+          if (/\/posts\/|\/photo|\/videos\/|\/watch|comment_id=|permalink\.php/i.test(url)) continue;
+
+          const row = a.closest('div[role="listitem"], div') || a.parentElement;
+          const img = row ? row.querySelector('img[alt], [aria-label]') : null;
+          const rType = inferReactionType(img ? (img.getAttribute('aria-label') || img.getAttribute('alt') || '') : '');
+          const key = `${name.toLowerCase()}|${url}`;
+          if (!seenReact.has(key)) {
+            seenReact.add(key);
+            reactions.push({ author_name: name, profile_url: url, reaction_type: rType });
+          }
+        }
+      }
+      diagnostic.reactionLinks = reactions.length;
     }
-    diagnostic.reactionLinks = reactions.length;
 
     // 2. Extraer comentarios visibles en el DOM del post.
     //    El <a> del avatar también es role="link" y no tiene texto; por eso se
