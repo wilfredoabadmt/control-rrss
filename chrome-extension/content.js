@@ -974,3 +974,4 @@ window.__gameaCapturePostData = async function () {
   }
 
   return result;
+};
