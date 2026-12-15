@@ -108,13 +108,13 @@ captureBtn.addEventListener('click', async () => {
       let detail = `Diagnóstico: ${d.platform || 'desconocido'}, ${d.dialogs || 0} diálogos, ${d.reactionLinks || 0} reacciones y ${d.commentBlocks || 0} bloques de comentarios (${d.commentBlocksWithAuthor || 0} con autor).`;
 
       // Mensaje específico para Reels cuando el diálogo no se abre pero hay reacciones visibles
-      if (d.platform === 'FACEBOOK' && d.reactionDialogOpen === false && hasReactionLinks) {
-        detail += `. En Reels, se detectaron ${hasReactionLinks} reacciones visibles en el DOM sin necesidad de abrir el diálogo, pero no se pudieron extraer nombres válidos.`;
+      if (d.platform === 'FACEBOOK' && !d.reactionDialogOpen && d.reactionLinks > 0) {
+        detail += `. En Reels, se detectaron ${d.reactionLinks} reacciones visibles en el DOM sin necesidad de abrir el diálogo, pero no se pudieron extraer nombres válidos.`;
       }
 
       // Si hay indicadores en el diagnóstico pero no en el resultado, posible problema de filtrado
       if (hasReactionLinks || hasCommentBlocks) {
-        detail += `. Posible problema de filtrado: los nombres detectados no cumplieron los criterios de longitud o formato.`;
+        detail += `. Posible problema de filtrado: ${hasReactionLinks ? d.reactionLinks + ' enlaces de reacción' : ''}${hasCommentBlocks ? (hasReactionLinks ? ', ' : '') + (d.commentBlocksWithAuthor || 0) + ' bloques de comentario' : ''}. Los nombres detectados no cumplieron los criterios de longitud o formato.`;
       }
 
       const dialogState =
