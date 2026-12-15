@@ -28,7 +28,8 @@ window.__gameaCapturePostData = async function () {
   const seenComm = new Set();
   const diagnostic = { platform };
 
-  // Facebook solo expone los NOMBRES de quienes reaccionaron dentro del diálogo;
+  try {
+    // Facebook solo expone los NOMBRES de quienes reaccionaron dentro del diálogo;
   // la barra lateral únicamente muestra conteos. Si el diálogo no está abierto,
   // se intenta abrir haciendo clic en el resumen de reacciones (nunca en "Me gusta").
   // Además, busca contenedores de reacciones específicos de reels.
@@ -150,11 +151,16 @@ window.__gameaCapturePostData = async function () {
       });
     diagnostic.dialogs = dialogs.length;
 
-    // Intentar abrir el diálogo de reacciones si no está abierto
+    // INTENTAR ABRIR EL DIÁLOGO DE REACCIONES
     // Esto puede fallar en Reels, pero es importante intentarlo
-    diagnostic.reactionDialogOpen = await openReactionDialogIfNeeded();
+    try {
+      diagnostic.reactionDialogOpen = await openReactionDialogIfNeeded();
+    } catch (e) {
+      console.warn('Error al intentar abrir diálogo de reacciones:', e);
+      diagnostic.reactionDialogOpen = false;
+    }
 
-    // Estrategia extra para reels de Facebook: buscar contenedores de reacciones visibles
+    // ESTRATEGIA EXTRA PARA REELS DE FACEBOOK: BUSCAR CONTENEDORES DE REACCIONES VISIBLES
     // Los reels muestran las reacciones en una barra lateral o en scroll horizontal
     // Esta estrategia se ejecuta independientemente de si el diálogo se pudo abrir
     if (isFacebookReel && reactions.length === 0) {
@@ -608,4 +614,16 @@ window.__gameaCapturePostData = async function () {
     comments,
     diagnostic,
   };
+  } catch (err) {
+    console.error('Error en extracción de datos:', err);
+    // Retornar estructura por defecto para evitar que popup.js falle
+    return {
+      post_url: window.location.href,
+      post_title: document.title || 'Publicación',
+      platform,
+      reactions: [],
+      comments: [],
+      diagnostic: { platform, error: err.message, reactionLinks: 0, commentBlocks: 0 },
+    };
+  }
 };
