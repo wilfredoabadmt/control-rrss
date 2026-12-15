@@ -40,6 +40,7 @@ window.__gameaCapturePostData = async function () {
 
   const diagnostic = { platform, reactionDialogOpen: undefined, dialogs: 0, reactionLinks: 0 };
 
+  let result;
   try {
     // Facebook solo expone los NOMBRES de quienes reaccionaron dentro del diálogo;
   // la barra lateral únicamente muestra conteos. Si el diálogo no está abierto,
@@ -950,10 +951,8 @@ window.__gameaCapturePostData = async function () {
     diagnostic.commentBlocks = comments.length;
     diagnostic.commentBlocksWithAuthor = comments.length;
     diagnostic.sampleLinks = linkSamples.slice(0, 4);
-  }
 
-  try {
-    return {
+    result = {
       post_url: href,
       post_title: document.title || `Publicación ${platform}`,
       platform,
@@ -964,7 +963,7 @@ window.__gameaCapturePostData = async function () {
   } catch (err) {
     console.error('Error en extracción de datos:', err);
     // Retornar estructura por defecto para evitar que popup.js falle
-    return {
+    result = {
       post_url: window.location.href,
       post_title: document.title || 'Publicación',
       platform,
@@ -972,4 +971,6 @@ window.__gameaCapturePostData = async function () {
       comments: [],
       diagnostic: { platform, error: err.message, reactionLinks: 0, commentBlocks: 0 },
     };
-  };
+  }
+
+  return result;
