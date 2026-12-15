@@ -198,6 +198,10 @@ def _format_employee_response(emp: Employee, current_user: User) -> EmployeeResp
     except Exception:
         pass
 
+    def _email_token(value: str) -> str:
+        tokens = (value or "").lower().split()
+        return tokens[0] if tokens else "funcionario"
+
     return EmployeeResponse(
         id=emp.employee_id,
         employee_id=emp.employee_id,
@@ -205,7 +209,8 @@ def _format_employee_response(emp: Employee, current_user: User) -> EmployeeResp
         last_name=emp.last_name,
         document_number=doc_number,
         id_document=doc_number,
-        email=getattr(emp, "email", None) or f"{emp.first_name.lower().split()[0]}.{emp.last_name.lower().split()[0]}@elalto.gob.bo",
+        email=getattr(emp, "email", None)
+        or f"{_email_token(emp.first_name)}.{_email_token(emp.last_name)}@elalto.gob.bo",
         organizational_unit_id=emp.organizational_unit_id,
         org_unit_name=org_unit_name,
         parent_unit_name=parent_unit_name,
@@ -254,11 +259,22 @@ async def create_employee(
     current_user: User = Depends(require_roles(*EMPLOYEE_MANAGE_ROLES)),
 ):
     """Crea un funcionario institucional."""
+    from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+
     try:
         emp = await EmployeeService.create_employee(db, emp_in, current_user)
         return _format_employee_response(emp, current_user)
     except ValidationException as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.message) from e
+    except IntegrityError as e:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No se pudo registrar el funcionario: ya existe un registro con el mismo identificador, documento o cuenta social.",
+        ) from e
+    except SQLAlchemyError:
+        await db.rollback()
+        raise
 
 
 @employees_router.get("/import/template")

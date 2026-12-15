@@ -172,12 +172,16 @@ class EmployeeService:
         clean_name = unit_name.strip()
         clean_name = re.sub(r'(?i)alcaldesa', 'Alcalde', clean_name)
 
+        if not clean_name:
+            raise ValidationException("La unidad organizacional no puede estar vacía.")
+
         parent_id = None
         if parent_name and parent_name.strip():
             clean_parent = parent_name.strip()
             clean_parent = re.sub(r'(?i)alcaldesa', 'Alcalde', clean_parent)
             stmt_p = select(OrganizationalUnit).where(func.lower(OrganizationalUnit.name) == clean_parent.lower())
-            p_unit = (await db.execute(stmt_p)).scalar_one_or_none()
+            # Puede existir más de una fila histórica con el mismo nombre: tomar la primera.
+            p_unit = (await db.execute(stmt_p)).scalars().first()
             if not p_unit:
                 code_cand = "".join(c for c in clean_parent[:6] if c.isalnum()).upper() or "DIR"
                 p_unit = OrganizationalUnit(
@@ -191,7 +195,7 @@ class EmployeeService:
             parent_id = p_unit.id
 
         stmt = select(OrganizationalUnit).where(func.lower(OrganizationalUnit.name) == clean_name.lower())
-        unit = (await db.execute(stmt)).scalar_one_or_none()
+        unit = (await db.execute(stmt)).scalars().first()
         if unit:
             if parent_id and unit.parent_id != parent_id:
                 unit.parent_id = parent_id
@@ -213,8 +217,11 @@ class EmployeeService:
     @staticmethod
     async def _resolve_or_create_position(db: AsyncSession, title: str) -> Position:
         clean_title = title.strip()
+        if not clean_title:
+            raise ValidationException("El cargo o puesto no puede estar vacío.")
         stmt = select(Position).where(func.lower(Position.title) == clean_title.lower())
-        pos = (await db.execute(stmt)).scalar_one_or_none()
+        # Puede existir más de un cargo histórico con el mismo título: tomar el primero.
+        pos = (await db.execute(stmt)).scalars().first()
         if pos:
             return pos
         code_cand = "".join(c for c in clean_title[:6] if c.isalnum()).upper() or "POS"
@@ -238,7 +245,7 @@ class EmployeeService:
         """Vincula, actualiza o desvincula una cuenta social institucional."""
         p_name = platform_name.upper().strip()
         stmt_p = select(SocialPlatform).where(SocialPlatform.name == p_name)
-        platform = (await db.execute(stmt_p)).scalar_one_or_none()
+        platform = (await db.execute(stmt_p)).scalars().first()
         if not platform:
             platform = SocialPlatform(
                 name=p_name,
@@ -253,7 +260,7 @@ class EmployeeService:
             SocialAccount.employee_id == employee_id,
             SocialAccount.platform_id == platform.id,
         )
-        existing_acc = (await db.execute(stmt_acc)).scalar_one_or_none()
+        existing_acc = (await db.execute(stmt_acc)).scalars().first()
 
         clean_val = (account_val or "").strip()
         if not clean_val:
@@ -315,6 +322,10 @@ class EmployeeService:
         correlation_id: str | None = None,
     ) -> Employee:
         """Crea un funcionario institucional respetando inmutabilidad y cifrado."""
+        first_name = (emp_in.first_name or "").strip()
+        last_name = (emp_in.last_name or "").strip()
+        if not first_name or not last_name:
+            raise ValidationException("Los nombres y apellidos del funcionario son obligatorios.")
         doc_raw = (emp_in.document_number or emp_in.id_document or "").strip()
         emp_id = (emp_in.employee_id or "").strip()
         if not emp_id:
@@ -364,8 +375,8 @@ class EmployeeService:
             employee_id=emp_id,
             document_number_encrypted=encrypted_doc,
             document_hash=doc_hash,
-            first_name=emp_in.first_name.strip(),
-            last_name=emp_in.last_name.strip(),
+            first_name=first_name,
+            last_name=last_name,
             organizational_unit_id=ou_id,
             direction_name=norm_dir,
             position_id=pos_id,

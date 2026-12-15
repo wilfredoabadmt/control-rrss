@@ -410,11 +410,9 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
     e.preventDefault();
     setCreateLoading(true);
 
-    const targetDir = user?.assigned_unit
-      ? (user?.assigned_direction || 'Despacho Alcalde')
-      : (newDireccion || user?.assigned_direction || 'Despacho Alcalde');
+    const targetDir = newDireccion || user?.assigned_direction || 'Despacho Alcalde';
     const sanitizedDirection = targetDir.replace(/alcaldesa/gi, 'Alcalde');
-    const sanitizedUnit = (user?.assigned_unit || newUnit || '').replace(/alcaldesa/gi, 'Alcalde');
+    const sanitizedUnit = (newUnit || user?.assigned_unit || '').replace(/alcaldesa/gi, 'Alcalde');
 
     try {
       await createEmployeeApi({
@@ -448,11 +446,15 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
       setNewCi('');
       setNewEmail('');
     } catch (err: any) {
-      const errorMsg = err?.response?.data?.detail || err?.message || 'Error al guardar funcionario en PostgreSQL.';
+      const rawDetail = err?.response?.data?.detail;
+      const errorMsg = Array.isArray(rawDetail)
+        ? rawDetail.map((d: any) => d?.msg || JSON.stringify(d)).join('; ')
+        : rawDetail || err?.message || 'Error al guardar funcionario en PostgreSQL.';
+      const correlationId = err?.response?.data?.correlation_id || err?.response?.headers?.['x-correlation-id'];
       console.error('Error creando funcionario:', err);
       setFeedback({
         type: 'error',
-        text: `Error al crear funcionario: ${errorMsg}`,
+        text: `Error al crear funcionario: ${errorMsg}${correlationId ? ` (ID de error: ${correlationId})` : ''}`,
       });
     } finally {
       setCreateLoading(false);
