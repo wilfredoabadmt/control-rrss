@@ -24,6 +24,7 @@ window.__gameaCapturePostData = async function () {
   const comments = [];
   const seenReact = new Set();
   const seenComm = new Set();
+  const diagnostic = { platform };
 
   if (!isTikTok) {
     // 1. Si hay un modal abierto (dialog de reacciones en Facebook), hacer auto-scroll breve para cargar la lista
@@ -38,14 +39,27 @@ window.__gameaCapturePostData = async function () {
           await sleep(320);
         }
       }
+    }
 
-      const links = dlg.querySelectorAll('a[href*="facebook.com/"], a[href^="/"]');
+    // El listado de reacciones puede vivir en un diálogo o en un panel lateral,
+    // así que además de los dialogs se revisan los contenedores rotulados como reacciones.
+    const reactionScopes = new Set(dialogs);
+    document
+      .querySelectorAll('[aria-label*="eacciones"], [aria-label*="eactions"]')
+      .forEach((el) => {
+        if (!el.closest('[role="article"]')) reactionScopes.add(el);
+      });
+    diagnostic.dialogs = dialogs.length;
+
+    for (const scope of reactionScopes) {
+      const links = scope.querySelectorAll('a[href*="facebook.com/"], a[href^="/"]');
       for (const a of links) {
-        const name = (a.innerText || '').trim();
+        // Los enlaces del avatar no tienen texto: quedan descartados en esta validación.
+        const name = (a.innerText || '').replace(/\s+/g, ' ').trim();
         const url = a.href || '';
         if (!name || name.length < 3 || name.length > 90) continue;
         if (/^(me gusta|me encanta|responder|compartir|agregar|seguir|cerrar|todos)$/i.test(name)) continue;
-        if (/\/posts\/|\/photo|\/videos\/|\/watch/i.test(url)) continue;
+        if (/\/posts\/|\/photo|\/videos\/|\/watch|comment_id=|permalink\.php/i.test(url)) continue;
 
         const row = a.closest('div[role="listitem"], div') || a.parentElement;
         const img = row ? row.querySelector('img[alt], [aria-label]') : null;
@@ -57,30 +71,91 @@ window.__gameaCapturePostData = async function () {
         }
       }
     }
+    diagnostic.reactionLinks = reactions.length;
 
-    // 2. Extraer comentarios visibles en el DOM del post
-    const articles = document.querySelectorAll('[role="article"]');
-    for (const art of articles) {
-      const authorLink = art.querySelector('a[role="link"][href], span a[href]');
-      if (!authorLink) continue;
-      const authorName = (authorLink.innerText || '').trim();
-      if (!authorName || authorName.length < 3) continue;
-      const profileUrl = authorLink.href || '';
+    // 2. Extraer comentarios visibles en el DOM del post.
+    //    El <a> del avatar también es role="link" y no tiene texto; por eso se
+    //    recorren todos los enlaces y se elige el primero que tenga un nombre real.
+    const ACTION_WORDS = /^(me gusta|me encanta|responder|compartir|comentar|seguir|agregar|añadir|ver m[áa]s|ver traducci[óo]n|ocultar|editar|eliminar|todos|cerrar|like|reply|share|comment|follow|see more|see all|view translation|hide|edit|delete)$/i;
+    const TIME_ONLY = /^(\d+\s*[smhdw]|\d+\s*(min|h|d|sem|seg|minuto|hora|d[íi]a|semana|mes|año)s?|hace \d+.*|ayer|just now|now)$/i;
 
-      const textEls = Array.from(art.querySelectorAll('div[dir="auto"], span[dir="auto"]'));
-      const commentParts = textEls
-        .map((el) => (el.innerText || '').trim())
-        .filter((txt) => txt && txt !== authorName && !/^(me gusta|responder|compartir|\d+[hmwd])$/i.test(txt));
-
-      const commentText = commentParts.join(' ').trim();
-      if (!commentText) continue;
-
-      const key = `${authorName.toLowerCase()}|${commentText.slice(0, 80)}`;
-      if (!seenComm.has(key)) {
-        seenComm.add(key);
-        comments.push({ author_name: authorName, profile_url: profileUrl, comment_text: commentText });
+    function pickAuthorLink(container) {
+      for (const a of container.querySelectorAll('a[href]')) {
+        const txt = (a.innerText || a.textContent || '').replace(/\s+/g, ' ').trim();
+        if (!txt || txt.length < 2 || txt.length > 90) continue;
+        if (ACTION_WORDS.test(txt) || TIME_ONLY.test(txt)) continue;
+        const url = a.href || '';
+        if (!url || /comment_id=|\/photo|\/posts\/|\/videos\/|\/watch|permalink\.php/i.test(url)) continue;
+        return { name: txt, url };
       }
+      return null;
     }
+
+    function collectComments(strict) {
+      // `[role="article"]` cubre la vista normal y la barra lateral del reel;
+      // el aria-label cubre paneles de comentarios sin role="article".
+      const scopes = new Set(document.querySelectorAll('[role="article"]'));
+      document
+        .querySelectorAll('div[aria-label^="Comentario"], div[aria-label^="Comment"]')
+        .forEach((el) => {
+          if (!el.querySelector('[role="article"]')) scopes.add(el);
+        });
+
+      let blocks = 0;
+      let withAuthor = 0;
+      for (const art of scopes) {
+        const label = art.getAttribute('aria-label') || '';
+        const isCommentLabel = /^(comentario|comment|respuesta|reply)/i.test(label);
+        const hasReplyButton = Array.from(art.querySelectorAll('[role="button"]')).some((b) =>
+          /^(responder|reply)$/i.test((b.innerText || '').trim())
+        );
+        // El post principal tiene botón "Comentar" pero no "Responder"; se evita
+        // confundir su caption con un comentario tanto en modo estricto como en el fallback.
+        const hasCommentButton = Array.from(art.querySelectorAll('[role="button"]')).some((b) =>
+          /^(comentar|comment)$/i.test((b.innerText || '').trim())
+        );
+        if (strict) {
+          if (!isCommentLabel && !hasReplyButton) continue;
+        } else if (hasCommentButton && !hasReplyButton) {
+          continue;
+        }
+
+        blocks += 1;
+        const author = pickAuthorLink(art);
+        if (!author) continue;
+        withAuthor += 1;
+
+        // Se descartan los `dir="auto"` anidados para no duplicar el mismo texto.
+        const textEls = Array.from(art.querySelectorAll('div[dir="auto"], span[dir="auto"]')).filter(
+          (el) => !(el.parentElement && el.parentElement.closest('div[dir="auto"], span[dir="auto"]'))
+        );
+        const commentParts = textEls
+          .map((el) => (el.innerText || '').trim())
+          .filter(
+            (txt) =>
+              txt &&
+              txt !== author.name &&
+              !ACTION_WORDS.test(txt) &&
+              !TIME_ONLY.test(txt) &&
+              !/^ver (m[áa]s|traducci[óo]n)$/i.test(txt)
+          );
+
+        const commentText = commentParts.join(' ').trim();
+        if (!commentText) continue;
+
+        const key = `${author.name.toLowerCase()}|${commentText.slice(0, 80)}`;
+        if (!seenComm.has(key)) {
+          seenComm.add(key);
+          comments.push({ author_name: author.name, profile_url: author.url, comment_text: commentText });
+        }
+      }
+      return { blocks, withAuthor };
+    }
+
+    let commentStats = collectComments(true);
+    if (!comments.length) commentStats = collectComments(false);
+    diagnostic.commentBlocks = commentStats.blocks;
+    diagnostic.commentBlocksWithAuthor = commentStats.withAuthor;
   } else {
     // TikTok: capturar comentarios visibles del video abierto
     // Soporte para videos normales y Reels (estructuras diferentes de DOM)
@@ -249,5 +324,6 @@ window.__gameaCapturePostData = async function () {
     platform,
     reactions,
     comments,
+    diagnostic,
   };
 };

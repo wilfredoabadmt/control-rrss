@@ -89,8 +89,14 @@ captureBtn.addEventListener('click', async () => {
     });
 
     if (!result || (!result.reactions.length && !result.comments.length)) {
+      const d = (result && result.diagnostic) || {};
+      const detail =
+        `Diagnóstico: ${d.platform || 'desconocido'}, ${d.dialogs || 0} diálogos, ` +
+        `${d.reactionLinks || 0} reacciones y ${d.commentBlocks || 0} bloques de comentarios ` +
+        `(${d.commentBlocksWithAuthor || 0} con autor).`;
       throw new Error(
-        'No se detectaron reacciones ni comentarios visibles. Abre la publicación o el diálogo de reacciones primero.'
+        `No se detectaron reacciones ni comentarios visibles. ${detail} ` +
+          'Abre la publicación o el diálogo de reacciones primero.'
       );
     }
 
@@ -99,13 +105,21 @@ captureBtn.addEventListener('click', async () => {
       'info'
     );
 
+    const payload = {
+      post_url: result.post_url,
+      post_title: result.post_title,
+      platform: result.platform,
+      reactions: result.reactions,
+      comments: result.comments,
+    };
+
     const apiResp = await fetch(`${stored.apiUrl}/api/v1/monitoring/hub/auto-capture`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${stored.token}`,
       },
-      body: JSON.stringify(result),
+      body: JSON.stringify(payload),
     });
 
     const body = await apiResp.json();
@@ -117,8 +131,11 @@ captureBtn.addEventListener('click', async () => {
       throw new Error(body.detail || 'Error en el servidor al guardar.');
     }
 
+    const noReactionsHint = result.reactions.length
+      ? ''
+      : ' (sin reacciones: abre el diálogo de reacciones para capturarlas)';
     showStatus(
-      `✅ Guardado: ${body.reactions_matched} funcionarios con reacción, ${body.comments_matched} con comentario y ${body.citizen_comments_saved} comentarios ciudadanos.`,
+      `✅ Guardado: ${body.reactions_matched} funcionarios con reacción, ${body.comments_matched} con comentario y ${body.citizen_comments_saved} comentarios ciudadanos.${noReactionsHint}`,
       'ok'
     );
   } catch (err) {
