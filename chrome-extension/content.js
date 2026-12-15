@@ -257,8 +257,10 @@ window.__gameaCapturePostData = async function () {
           }
         }
       }
-      diagnostic.reactionLinks = reactions.length;
     }
+
+    // Siempre establecer reactionLinks con el total de reacciones detectadas
+    diagnostic.reactionLinks = reactions.length;
 
     // Cuando el diálogo de reacciones está abierto, buscar reacciones dentro del mismo
     // Los diálogos muestran los nombres de quienes reaccionaron con enlaces a sus perfiles
