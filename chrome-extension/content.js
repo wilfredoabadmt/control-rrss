@@ -237,10 +237,10 @@ window.__gameaCapturePostData = async function () {
       }
     }
 
-    // Estrategia de respaldo: si no se pudo abrir diálogo ni encontrar reacciones,
-    // buscar enlaces de perfiles en toda la página (útil para reels donde el diálogo no funciona)
+    // Estrategia de respaldo: buscar enlaces de perfiles en toda la página
+    // Útil para reels donde el diálogo no funciona o cuando no se encontraron reacciones
     // Solo ejecutar si no se detectaron reacciones aún
-    if (!diagnostic.reactionDialogOpen && reactions.length === 0) {
+    if (reactions.length === 0) {
       // Buscar todos los enlaces de perfiles visibles
       const allProfileLinks = document.querySelectorAll('a[href*="facebook.com/"]:not([href*="posts"]):not([href*="/photo"]):not([href*="permalink.php"])');
       for (const a of allProfileLinks) {
