@@ -28,6 +28,7 @@ window.__gameaCapturePostData = async function () {
     reactionDialogOpen: false,
     reactionAttemptedOpen: false,
     reactionSummaryCandidates: 0,
+    reactionSummarySamples: [],
     reactionRoots: 0,
     reactionScrollSteps: 0,
     reactionLoadMoreClicks: 0,
@@ -545,6 +546,43 @@ window.__gameaCapturePostData = async function () {
     return false;
   }
 
+  function hasReactionContextNearby(target) {
+    if (!target) return false;
+    let node = target.parentElement;
+    for (let depth = 0; depth < 4 && node && node !== document.body; depth++, node = node.parentElement) {
+      if (node.getAttribute && node.getAttribute('role') === 'article') break;
+      const txt = cleanText(node.innerText || node.textContent || '');
+      if (txt.length > 320) break;
+      if (/\b(les gusta esto|like this|personas? (reaccionaron|que reaccionaron)|people (who )?reacted|reaccionaron|reacciones|reactions)\b/i.test(txt)) {
+        return true;
+      }
+      const labels = node.querySelectorAll('[aria-label], img[alt], [title], [role="img"]');
+      let checked = 0;
+      for (const el of labels) {
+        if (el === target || target.contains(el)) continue;
+        const raw = `${el.getAttribute('aria-label') || ''} ${el.getAttribute('alt') || ''} ${el.getAttribute('title') || ''}`;
+        const type = matchReactionType(raw);
+        if (type && type !== 'LIKE') return true;
+        if (type === 'LIKE' && /reacci[oó]n|reaction/i.test(raw)) return true;
+        if (++checked > 20) break;
+      }
+      const buttons = node.querySelectorAll('[role="button"], button').length;
+      if (buttons > 10) break;
+    }
+    return false;
+  }
+
+  function hasNearbySummaryPhrase(target) {
+    if (!target) return false;
+    const parent = target.parentElement;
+    if (!parent) return false;
+    const txt = cleanText(parent.innerText || parent.textContent || '');
+    if (txt.length > 260) return false;
+    return /\b(les gusta esto|like this|personas (mas|más|que reaccionaron)|people (who )?reacted|y \d+ personas m[áa]s|and \d+ others|reaccionaron)\b/i.test(
+      txt
+    );
+  }
+
   function findReactionSummaryCandidates() {
     const byTarget = new Map();
     const scored = [];
@@ -552,6 +590,7 @@ window.__gameaCapturePostData = async function () {
       /^(me gusta|like|me encanta|love|me importa|care|me divierte|haha|me asombra|wow|me entristece|sad|me enoja|angry)(\b|:|\s*\(|\s*\d)/i;
     const countOnly = /^\d[\d.,\s]*(?:mil|millones?|k|m|b)?$/i;
     const actionStart = /^(reaccionar|react|comentar|comment|compartir|share|enviar|send)\b/i;
+    const debugSamples = [];
 
     const consider = (el, isLeafPass = false) => {
       if (!el || !el.isConnected) return;
@@ -587,16 +626,30 @@ window.__gameaCapturePostData = async function () {
       const icon = hasReactionIconDescendant(el) || hasReactionIconDescendant(target);
       const numericOnly =
         countOnly.test(text) ||
-        (el !== target && countOnly.test(targetText));
+        (el !== target && countOnly.test(targetText)) ||
+        countOnly.test(targetText);
       const clickableTarget =
         isButtonLike(target) ||
         target.tagName === 'BUTTON' ||
         (target.getAttribute && target.getAttribute('role') === 'button');
       const abbreviatedCount = /(?:mil|millon|k|m|b)$/i.test(text.trim());
+      const nearbyContext = numericOnly && !strong ? hasReactionContextNearby(target) : false;
+      const nearbyPhrase = numericOnly && !strong ? hasNearbySummaryPhrase(target) : false;
       const looksLikeCount =
-        numericOnly && (icon || (clickableTarget && abbreviatedCount));
+        numericOnly &&
+        (icon || nearbyPhrase || (clickableTarget && (abbreviatedCount || nearbyContext)));
 
-      if (!strong && !countWord && !looksLikeCount) return;
+      if (!strong && !countWord && !looksLikeCount) {
+        if (
+          (clickableTarget || isButtonLike(target)) &&
+          numericOnly &&
+          debugSamples.length < 5
+        ) {
+          const sample = `${text || targetText || aria}|${aria || targetAria || title}`.slice(0, 100);
+          if (!debugSamples.includes(sample)) debugSamples.push(sample);
+        }
+        return;
+      }
       if (reactionAction.test(combined) && !strong && !countWord && !looksLikeCount) return;
       if (reactionAction.test(text) && !strong && !countWord && !looksLikeCount) return;
 
@@ -614,6 +667,8 @@ window.__gameaCapturePostData = async function () {
       if (countWord) score += 4;
       if (looksLikeCount) score += 2;
       if (icon) score += 2;
+      if (nearbyContext) score += 3;
+      if (nearbyPhrase) score += 5;
       if (/\d|ver|see|qui[eé]n|who|personas|people|todas|all|mil|k/i.test(combined)) score += 2;
       if (/^(ver|see|todas|all)\b/i.test(text) || /^(ver|see)\b/i.test(combined)) score += 1;
       if (target.closest && target.closest('[role="article"]')) score += 1;
@@ -649,6 +704,44 @@ window.__gameaCapturePostData = async function () {
       }
       consider(el, true);
       if (++leafChecked > 400) break;
+    }
+
+    // Respaldo: frases de resumen ("A 123 personas les gusta esto") cuyo botón
+    // clicable es un elemento hermano o el contenedor inmediato.
+    for (const el of document.querySelectorAll('span, div')) {
+      if (el.children.length > 2) continue;
+      const txt = cleanText(el.textContent || '');
+      if (!txt || txt.length > 90) continue;
+      if (
+        !/^(a\s+)?\d[\d.,\s]*(?:mil|millones?|k|m)?\s*(personas?\s+)?(les gusta esto|like this|reaccionaron|reacted)/i.test(
+          txt
+        ) &&
+        !/^(y\s+\d+\s+personas\s+m[áa]s|and\s+\d+\s+others)\b/i.test(txt)
+      ) {
+        continue;
+      }
+      const parent = el.parentElement;
+      const target =
+        getClickableTarget(el) !== el
+          ? getClickableTarget(el)
+          : parent &&
+            (parent.querySelector('[role="button"], [tabindex="0"], button') ||
+              (parent.getAttribute('role') === 'button' ? parent : null) ||
+              parent);
+      if (!target || !target.isConnected || !isVisible(target)) continue;
+      if (isInsideExcludedLabel(target) || isExcludedSurface(target)) continue;
+      const existing = byTarget.get(target);
+      if (existing) {
+        existing.score += 6;
+        continue;
+      }
+      const item = { el: target, score: 4 };
+      byTarget.set(target, item);
+      scored.push(item);
+    }
+
+    if (debugSamples.length && !scored.length) {
+      diagnostic.reactionSummarySamples = debugSamples;
     }
 
     scored.sort((a, b) => b.score - a.score);

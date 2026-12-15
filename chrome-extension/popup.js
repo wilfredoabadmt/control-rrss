@@ -188,13 +188,22 @@ function renderCaptureResult(body, payload, diagnostic) {
     const buttonInfo = diagnostic.reactionAttemptedOpen
       ? `se intentó abrir (${diagnostic.reactionSummaryCandidates || 0} candidatos)`
       : 'no se encontró el botón de reacciones';
+    let sampleHint = '';
+    if (
+      Array.isArray(diagnostic.reactionSummarySamples) &&
+      diagnostic.reactionSummarySamples.length > 0
+    ) {
+      sampleHint = ` Botones numéricos descartados (muestra): ${diagnostic.reactionSummarySamples
+        .slice(0, 3)
+        .join(' | ')}.`;
+    }
     appendResultNote(
       section,
       `Botón de reacciones: ${buttonInfo}; diálogo de reacciones: ${
         diagnostic.reactionDialogOpen ? 'abierto' : 'no detectado'
       }; raíces analizadas: ${diagnostic.reactionRoots || 0}; desplazamientos: ${
         diagnostic.reactionScrollSteps || 0
-      }; clics en "ver más": ${diagnostic.reactionLoadMoreClicks || 0}.`
+      }; clics en "ver más": ${diagnostic.reactionLoadMoreClicks || 0}.${sampleHint}`
     );
   }
 

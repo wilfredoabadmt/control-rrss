@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "GAMEA Control RRSS — Captura Automática",
-  "version": "1.1.7",
+  "version": "1.1.8",
   "description": "Captura en 1 clic reacciones (con nombres reales) y comentarios de Facebook o TikTok directo hacia Control RRSS.",
   "permissions": ["activeTab", "scripting", "storage"],
   "host_permissions": [
