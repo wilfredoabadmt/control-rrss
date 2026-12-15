@@ -143,11 +143,21 @@ captureBtn.addEventListener('click', async () => {
       ? body.reactions_matched === 0
         ? ` (se detectaron ${result.reactions.length} reacciones, pero ninguna coincide con el padrón)`
         : ''
-      : ` (sin reacciones${d.platform === 'FACEBOOK' ? `: abre el diálogo de reacciones para capturarlas. Diagnóstico: ${d.dialogs} diálogos, ${d.reactionLinks} enlaces extraídos` : ''})`;
+      : ` (sin reacciones${d.platform === 'FACEBOOK' ? ` - diálogo ${d.reactionDialogOpen ? 'abierto' : 'cerrado'}, ${d.reactionLinks} enlaces, ${d.dialogs} diálogos` : ''})`;
     showStatus(
       `✅ Guardado: ${body.reactions_matched} funcionarios con reacción, ${body.comments_matched} con comentario y ${body.citizen_comments_saved} comentarios ciudadanos.${noReactionsHint}`,
       'ok'
     );
+
+    // Log diagnóstico para depurar reels y casos sin reacciones
+    if (result.reactions.length === 0 && result.comments.length > 0) {
+      console.log('Captura sin reacciones:', {
+        platform: d.platform,
+        dialogs: d.dialogs,
+        reactionLinks: d.reactionLinks,
+        reactionDialogOpen: d.reactionDialogOpen,
+      });
+    }
   } catch (err) {
     showStatus(`❌ ${err.message}`, 'err');
   } finally {
