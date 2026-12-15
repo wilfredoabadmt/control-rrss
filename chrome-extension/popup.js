@@ -143,7 +143,7 @@ captureBtn.addEventListener('click', async () => {
       ? body.reactions_matched === 0
         ? ` (se detectaron ${result.reactions.length} reacciones, pero ninguna coincide con el padrón)`
         : ''
-      : ' (sin reacciones: abre el diálogo de reacciones para capturarlas)';
+      : ` (sin reacciones${d.platform === 'FACEBOOK' ? `: abre el diálogo de reacciones para capturarlas. Diagnóstico: ${d.dialogs} diálogos, ${d.reactionLinks} enlaces extraídos` : ''})`;
     showStatus(
       `✅ Guardado: ${body.reactions_matched} funcionarios con reacción, ${body.comments_matched} con comentario y ${body.citizen_comments_saved} comentarios ciudadanos.${noReactionsHint}`,
       'ok'
