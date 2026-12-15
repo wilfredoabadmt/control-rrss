@@ -6,6 +6,8 @@ window.__gameaCapturePostData = async function () {
   const href = window.location.href;
   const isTikTok = /tiktok\.com/i.test(href);
   const platform = isTikTok ? 'TIKTOK' : 'FACEBOOK';
+  // Detectar si estamos viendo un reel de Facebook
+  const isFacebookReel = !isTikTok && /\/(reel|\/video\/)(\/|$)/i.test(href);
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -29,6 +31,7 @@ window.__gameaCapturePostData = async function () {
   // Facebook solo expone los NOMBRES de quienes reaccionaron dentro del diálogo;
   // la barra lateral únicamente muestra conteos. Si el diálogo no está abierto,
   // se intenta abrir haciendo clic en el resumen de reacciones (nunca en "Me gusta").
+  // Además, busca contenedores de reacciones específicos de reels.
   async function openReactionDialogIfNeeded() {
     const dialogHasReactions = (dlg) =>
       /reacci[oó]n|reaction/i.test(
@@ -44,6 +47,8 @@ window.__gameaCapturePostData = async function () {
 
     let best = null;
     let bestScore = 0;
+
+    // Estrategia 1: Buscar botones de reacción por cuenta de usuarios (muy común en reels)
     for (const el of document.querySelectorAll('[aria-label]')) {
       const al = (el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
       if (!/reacci[oó]n|reaction/i.test(al)) continue;
@@ -57,6 +62,31 @@ window.__gameaCapturePostData = async function () {
         bestScore = s;
       }
     }
+
+    // Estrategia 2: Para reels - buscar contenedores que muestren reacciones sin abrir diálogo
+    // Los reels pueden tener una vista horizontal de reacciones con avatares visibles
+    if (!best && !isTikTok && !isFacebookReel) {
+      // Buscar contenedores de reacciones que tengan elementos con nombres
+      const reelReactionContainers = [
+        '[role="feed"]',
+        '[data-testid="fbReactionsView"]',
+        '[class*="reaction"] [class*="item"]',
+        'div[role="list"]',
+      ].join(', ');
+
+      const containers = document.querySelectorAll(reelReactionContainers);
+      for (const container of containers) {
+        const nameLinks = container.querySelectorAll('a[href*="facebook.com/"]:not([href*="posts"]):not([href*="/photo"]):not([href*="?comment_id"])');
+        for (const link of nameLinks) {
+          const name = (link.innerText || '').replace(/\s+/g, ' ').trim();
+          if (name && name.length >= 2 && name.length <= 50 && !likeOnly.test(name)) {
+            // Encontramos un nombre de reaccionante en la vista - podemos extraer
+            return true;
+          }
+        }
+      }
+    }
+
     if (!best) return false;
 
     const before = openDialogs.length;
@@ -104,6 +134,41 @@ window.__gameaCapturePostData = async function () {
         if (!el.closest('[role="article"]')) reactionScopes.add(el);
       });
     diagnostic.dialogs = dialogs.length;
+
+    // Estrategia extra para reels de Facebook: buscar contenedores de reacciones visibles
+    // Los reels muestran las reacciones en una barra lateral o en scroll horizontal
+    if (isFacebookReel && reactions.length === 0) {
+      // Selectores comunes para reels de Facebook
+      const reelSelectors = [
+        '[role="feed"]',
+        '[data-testid="fbReactionsView"]',
+        '[class*="reaction"] [class*="item"]',
+        'div[role="list"]',
+      ].join(', ');
+
+      const reelContainers = document.querySelectorAll(reelSelectors);
+      for (const container of reelContainers) {
+        const nameLinks = container.querySelectorAll('a[href*="facebook.com/"]:not([href*="posts"]):not([href*="/photo"]):not([href*="watch"]):not([href*="?comment_id"])');
+        for (const a of nameLinks) {
+          const name = (a.innerText || '').replace(/\s+/g, ' ').trim();
+          const url = a.href || '';
+          if (!name || name.length < 3 || name.length > 90) continue;
+          if (/^(me gusta|me encanta|responder|compartir|agregar|seguir|cerrar|todos)$/i.test(name)) continue;
+          if (!url || isPostLink(url)) continue;
+
+          const row = a.closest('div[role="listitem"], div') || a.parentElement;
+          const img = row ? row.querySelector('img[alt], [aria-label]') : null;
+          const rType = inferReactionType(img ? (img.getAttribute('aria-label') || img.getAttribute('alt') || '') : '');
+          const key = `${name.toLowerCase()}|${url}`;
+          if (!seenReact.has(key)) {
+            seenReact.add(key);
+            reactions.push({ author_name: name, profile_url: url, reaction_type: rType });
+          }
+        }
+      }
+      diagnostic.reactionDialogOpen = false; // En reels, las reacciones están visibles sin abrir diálogo
+      diagnostic.reactionLinks = reactions.length;
+    }
 
     for (const scope of reactionScopes) {
       const links = scope.querySelectorAll('a[href*="facebook.com/"], a[href^="/"]');
