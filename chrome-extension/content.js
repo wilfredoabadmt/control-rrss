@@ -960,7 +960,8 @@ window.__gameaCapturePostData = async function () {
       comments,
       diagnostic,
     };
-  } catch (err) {
+  }
+} catch (err) {
     console.error('Error en extracción de datos:', err);
     // Retornar estructura por defecto para evitar que popup.js falle
     result = {
