@@ -90,12 +90,24 @@ captureBtn.addEventListener('click', async () => {
 
     const d = (result && result.diagnostic) || {};
 
-    if (!result || (!result.reactions.length && !result.comments.length)) {
-      let detail = `Diagnóstico: ${d.platform || 'desconocido'}, ${d.dialogs || 0} diálogos, ${d.reactionLinks || 0} reacciones y ${d.commentBlocks || 0} bloques de comentarios (${d.commentBlocksWithAuthor || 0} con autor.`;
+    // Validar si hay datos para procesar
+    const hasReactions = result.reactions.length > 0;
+    const hasComments = result.comments.length > 0;
+    const hasReactionLinks = d.reactionLinks > 0;
+    const hasCommentBlocks = d.commentBlocks > 0 || d.commentBlocksWithAuthor > 0;
+
+    // Si no hay reacciones ni comentarios, lanzar error con diagnóstico detallado
+    if (!hasReactions && !hasComments) {
+      let detail = `Diagnóstico: ${d.platform || 'desconocido'}, ${d.dialogs || 0} diálogos, ${d.reactionLinks || 0} reacciones y ${d.commentBlocks || 0} bloques de comentarios (${d.commentBlocksWithAuthor || 0} con autor).`;
 
       // Mensaje específico para Reels cuando el diálogo no se abre pero hay reacciones visibles
-      if (d.platform === 'FACEBOOK' && d.reactionDialogOpen === false && d.reactionLinks > 0) {
-        detail += `. En Reels, las reacciones están visibles en el DOM sin necesidad de abrir el diálogo.`;
+      if (d.platform === 'FACEBOOK' && d.reactionDialogOpen === false && hasReactionLinks) {
+        detail += `. En Reels, se detectaron ${hasReactionLinks} reacciones visibles en el DOM sin necesidad de abrir el diálogo, pero no se pudieron extraer nombres válidos.`;
+      }
+
+      // Si hay indicadores en el diagnóstico pero no en el resultado, posible problema de filtrado
+      if (hasReactionLinks || hasCommentBlocks) {
+        detail += `. Posible problema de filtrado: los nombres detectados no cumplieron los criterios de longitud o formato.`;
       }
 
       const dialogState =
@@ -105,13 +117,23 @@ captureBtn.addEventListener('click', async () => {
       detail += dialogState;
 
       const sample =
-        !d.commentBlocksWithAuthor && Array.isArray(d.sampleLinks) && d.sampleLinks.length
+        Array.isArray(d.sampleLinks) && d.sampleLinks.length
           ? ` Enlaces vistos: ${d.sampleLinks.slice(0, 2).join(' | ')}`
           : '';
       throw new Error(
         `No se detectaron reacciones ni comentarios visibles. ${detail}${sample} ` +
           'Abre la publicación o el diálogo de reacciones primero.'
       );
+    }
+
+    // Si hay reacciones/comentarios indicados en el diagnóstico pero no en el resultado,
+    // es posible que los filtros hayan rechazado nombres válidos (problema conocido en Reels)
+    if (!hasReactions && hasReactionLinks && d.platform === 'FACEBOOK') {
+      console.warn('Captura: se detectaron enlaces de reacción en el diagnóstico pero no se extrajeron nombres válidos. Posible problema de filtrado.');
+    }
+
+    if (!hasComments && hasCommentBlocks && d.platform === 'FACEBOOK') {
+      console.warn('Captura: se detectaron bloques de comentarios en el diagnóstico pero no se extrajeron comentarios válidos. Posible problema de estructura.');
     }
 
     showStatus(
