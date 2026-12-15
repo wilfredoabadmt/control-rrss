@@ -678,8 +678,8 @@ window.__gameaCapturePostData = async function () {
       diagnostic.commentFallback = comments.length > 0 ? `found-${comments.length}` : 'exhausted';
     }
 
-    diagnostic.commentBlocks = commentStats.blocks;
-    diagnostic.commentBlocksWithAuthor = commentStats.withAuthor;
+    diagnostic.commentBlocks = comments.length;
+    diagnostic.commentBlocksWithAuthor = comments.filter((c) => c.author_name).length || 0;
     diagnostic.sampleLinks = linkSamples.slice(0, 4);
   } else {
     // TikTok: capturar comentarios visibles del video abierto
@@ -841,17 +841,11 @@ window.__gameaCapturePostData = async function () {
         }
       }
     }
-  }
 
-  // Establecer diagnósticos comunes para ambas plataformas
-  if (!isTikTok) {
-    diagnostic.commentBlocks = comments.length;
-    diagnostic.commentBlocksWithAuthor = comments.filter((c) => c.author_name).length || 0;
-  } else {
     diagnostic.commentBlocks = comments.length;
     diagnostic.commentBlocksWithAuthor = comments.length;
+    diagnostic.sampleLinks = linkSamples.slice(0, 4);
   }
-  diagnostic.sampleLinks = linkSamples.slice(0, 4);
 
   return {
     post_url: href,
@@ -873,4 +867,4 @@ window.__gameaCapturePostData = async function () {
       diagnostic: { platform, error: err.message, reactionLinks: 0, commentBlocks: 0 },
     };
   }
-};
+})();
