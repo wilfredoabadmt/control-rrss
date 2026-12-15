@@ -156,6 +156,12 @@ captureBtn.addEventListener('click', async () => {
       comments: comments,
     };
 
+    // Debug: Log token state before sending
+    console.log('DEBUG: Token present:', !!stored.token);
+    console.log('DEBUG: Token preview:', stored.token ? stored.token.substring(0, 20) + '...' : 'NONE');
+    console.log('DEBUG: API URL:', stored.apiUrl);
+    console.log('DEBUG: Payload:', JSON.stringify(payload).substring(0, 500));
+
     const apiResp = await fetch(`${stored.apiUrl}/api/v1/monitoring/hub/auto-capture`, {
       method: 'POST',
       headers: {
@@ -166,9 +172,12 @@ captureBtn.addEventListener('click', async () => {
     });
 
     const body = await apiResp.json();
+    console.log('DEBUG: Response status:', apiResp.status);
+    console.log('DEBUG: Response headers:', [...apiResp.headers.entries()]);
     if (apiResp.status === 401) {
+      console.error('DEBUG: 401 Error body:', body);
       await chrome.storage.local.remove(['token']);
-      throw new Error('Token expirado. Vuelve a iniciar sesión.');
+      throw new Error(`Token inválido o expirado. Detalle: ${body.detail || 'no autorizado'}. Vuelve a iniciar sesión.`);
     }
     if (!apiResp.ok) {
       throw new Error(body.detail || 'Error en el servidor al guardar.');

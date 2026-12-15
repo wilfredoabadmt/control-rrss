@@ -35,6 +35,8 @@ class Settings(BaseSettings):
             "http://localhost:80",
             "https://app.elalto.gob.bo",
             "http://app.elalto.gob.bo",
+            "https://rrss.elalto.gob.bo",
+            "http://rrss.elalto.gob.bo",
             "https://control-social.89.116.29.168.sslip.io",
             "http://control-social.89.116.29.168.sslip.io",
             "*",

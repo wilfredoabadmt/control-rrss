@@ -210,23 +210,21 @@ window.__gameaCapturePostData = async function () {
     // En Reels, las reacciones están visibles directamente en sidebar o scroll horizontal
     // SIN necesidad de abrir el diálogo - esto debe ejecutarse ANTES de intentar abrir el diálogo
     if (isFacebookReel && reactions.length === 0) {
-      // Buscar todos los contenedores que podrían contener reacciones de Reels
-      const possibleContainers = [
-        '[role="feed"]',
+      // Estrategia 1: Buscar en sidebar específico de Reels (reactors bar)
+      // Los nombres de reaccionantes a veces aparecen en una barra lateral con class específica
+      const reelSidebarSelectors = [
         '[data-testid="fbReactionsView"]',
-        '[class*="reaction"]',
-        '[class*="Reactions"]',
-        '[data-testid="reaction-"]',
+        '.rx4zh9c', // Clase común en Reels
+        '.rq3m',    // Otra clase común
+        '[role="feed"]',
         'header[role="banner"]',
-        'section',
-        'div[role="list"]',
       ];
 
-      for (const sel of possibleContainers) {
+      for (const sel of reelSidebarSelectors) {
         const container = document.querySelector(sel);
         if (!container) continue;
 
-        // Buscar enlaces de perfiles (no posts) dentro del contenedor
+        // Buscar enlaces de perfiles dentro del contenedor
         const potentialLinks = container.querySelectorAll('a[href*="facebook.com/"]');
         for (const a of potentialLinks) {
           const name = (a.innerText || a.textContent || '').replace(/\s+/g, ' ').trim();
@@ -235,15 +233,7 @@ window.__gameaCapturePostData = async function () {
           if (/^(me gusta|me encanta|responder|compartir|agregar|seguir|cerrar|todos|like|love|care|haha|wow|sad|angry|comment|share)$/i.test(name)) continue;
           if (!url || isPostLink(url)) continue;
 
-          const row = a.closest('div[role="listitem"], div, li') || a.parentElement;
-          // Buscar icono de reacción en el contenedor
-          let rType = 'LIKE';
-          if (row) {
-            const img = row.querySelector('img[alt], [aria-label], img');
-            if (img) {
-              rType = inferReactionType(img.getAttribute('aria-label') || img.getAttribute('alt') || img.getAttribute('title') || '');
-            }
-          }
+          const rType = 'LIKE';
           const key = `${name.toLowerCase()}|${url}`;
           if (!seenReact.has(key)) {
             seenReact.add(key);
@@ -253,15 +243,17 @@ window.__gameaCapturePostData = async function () {
         if (reactions.length > 0) break;
       }
 
-      // Si aún no hay reacciones, hacer scroll horizontal y buscar más
+      // Estrategia 2: Hacer scroll horizontal en contenedores de reacciones
       if (reactions.length === 0) {
-        const scrollables = document.querySelectorAll('[role="feed"], [class*="scrollable"], [class*="horizontal"]');
+        const scrollables = document.querySelectorAll('[role="feed"], [class*="scrollable"], [class*="horizontal"], .rx4zh9c, .rq3m');
         for (const sc of scrollables) {
-          for (let i = 0; i < 3; i++) {
-            sc.scrollLeft = sc.scrollLeft + (sc.scrollWidth || 0) / 3;
-            await sleep(300);
+          // Hacer scroll horizontal para revelar más reaccionantes
+          for (let i = 0; i < 5; i++) {
+            try {
+              sc.scrollLeft = sc.scrollLeft + (sc.scrollWidth || 0) / 4;
+            } catch (_) {}
+            await sleep(200);
 
-            // Buscar nombres después del scroll
             const afterScroll = sc.querySelectorAll('a[href*="facebook.com/"]');
             for (const a of afterScroll) {
               const name = (a.innerText || a.textContent || '').replace(/\s+/g, ' ').trim();
@@ -277,6 +269,63 @@ window.__gameaCapturePostData = async function () {
               }
             }
             if (reactions.length > 0) break;
+          }
+          if (reactions.length > 0) break;
+        }
+      }
+
+      // Estrategia 3: Búsqueda global en toda la página de enlaces de perfil (fallback Reels)
+      if (reactions.length === 0) {
+        const allProfileLinks = document.querySelectorAll('a[href*="facebook.com/"]:not([href*="posts"]):not([href*="/photo"]):not([href*="permalink.php"]):not([href*="?comment_id"]):not([href*="/permalink"]):not([href*="/watch"]):not([href*="/"video"])');
+        for (const a of allProfileLinks) {
+          const name = (a.innerText || a.textContent || '').replace(/\s+/g, ' ').trim();
+          const url = a.href || '';
+          if (!name || name.length < 2 || name.length > 60) continue;
+          if (/^(me gusta|me encanta|responder|compartir|agregar|seguir|cerrar|todos|like|love|care|haha|wow|sad|angry|comment|share)$/i.test(name)) continue;
+          if (!url || isPostLink(url)) continue;
+
+          // Verificar que tiene icono relacionado a reacciones o está en contexto de interacción
+          const parent = a.closest('div');
+          if (parent) {
+            const hasIndicator = parent.querySelector('svg, [aria-label*="reacci"], [class*="reaction"], [class*="like"], img');
+            if (!hasIndicator) continue;
+
+            const key = `${name.toLowerCase()}|${url}`;
+            if (!seenReact.has(key)) {
+              seenReact.add(key);
+              reactions.push({ author_name: name, profile_url: url, reaction_type: 'LIKE' });
+            }
+          }
+          if (reactions.length > 0) break;
+        }
+      }
+
+      // Estrategia 4: Buscar en span con emojis de reacción como indicador
+      if (reactions.length === 0) {
+        const spanWithEmoji = document.querySelectorAll('span');
+        for (const sp of spanWithEmoji) {
+          const text = sp.innerText || sp.textContent || '';
+          // Buscar emojis de reacción comunes
+          if (!/[❤️👍👎🎉😂😮😢😡🔥🥰|LIKE|LOVE|WOW|HAHA|SAD|ANGRY|CARE]/i.test(text)) continue;
+
+          // El span con emoji suele estar cerca del nombre del reaccionante
+          const container = sp.closest('div, article, [role="listitem"]');
+          if (!container) continue;
+
+          const nameLink = container.querySelectorAll('a[href*="facebook.com/"]');
+          for (const nl of nameLink) {
+            const name = (nl.innerText || nl.textContent || '').replace(/\s+/g, ' ').trim();
+            const url = nl.href || '';
+            if (!name || name.length < 2 || name.length > 60) continue;
+            if (/^(me gusta|me encanta|responder|compartir|agregar|seguir|cerrar|todos|like|love|care|haha|wow|sad|angry)$/i.test(name)) continue;
+            if (!url || isPostLink(url)) continue;
+
+            const key = `${name.toLowerCase()}|${url}`;
+            if (!seenReact.has(key)) {
+              seenReact.add(key);
+              reactions.push({ author_name: name, profile_url: url, reaction_type: 'LIKE' });
+              break;
+            }
           }
           if (reactions.length > 0) break;
         }
@@ -416,6 +465,9 @@ window.__gameaCapturePostData = async function () {
 
     const cleanText = (t) => (t || '').replace(/^[·•\s]+/, '').replace(/\s+/g, ' ').trim();
     const linkSamples = [];
+
+    // Initialize diagnostic.sampleLinks for TikTok branch
+    let sampleLinks = [];
 
     function pickAuthorLink(container) {
       for (const a of container.querySelectorAll('a[href]')) {
@@ -671,6 +723,58 @@ window.__gameaCapturePostData = async function () {
         }
       }
 
+      // EstrATEGIA 5: Búsqueda en sidebar de Reels sin abrir diálogo
+      // Los comentarios en Reels a veces están discretos en la sidebar derecha
+      if (commentStats.blocks === 0) {
+        const reelSidebarSelectors = [
+          'div[role="feed"]',
+          '[data-testid="fbReactionsView"]',
+          '.rx4zh9c',
+          '.rq3m',
+          'section',
+          'div[aria-label="Reels"]',
+        ];
+
+        for (const sel of reelSidebarSelectors) {
+          const containers = document.querySelectorAll(sel);
+          if (containers.length === 0) continue;
+
+          for (const container of containers) {
+            // Buscar pares de enlace + texto en el sidebar
+            const links = container.querySelectorAll('a[href*="facebook.com/"]:not([href*="/posts/"]):not([href*="/photo"]):not([href*="/video/"]):not([href*="?"])');
+            for (const link of links) {
+              const name = (link.innerText || '').trim();
+              const url = link.href;
+              if (!name || name.length < 2 || name.length > 60) continue;
+              // Filtrar nombres de acciones/reacciones
+              if (/^(me gusta|me encanta|me va bien|wow|aha|llame atención|responder|compartir|agregar|seguir|cerrar|todos|like|love|care|wow|sad|angry|ha ha)/i.test(name)) continue;
+
+              // Buscar texto hermano o hijo
+              const parent = link.closest('div, article, section');
+              if (!parent) continue;
+
+              const siblingText = parent.querySelector(':scope > span, :scope > div > span, :scope > span[dir="auto"]');
+              if (siblingText) {
+                const txt = (siblingText.innerText || '').trim();
+                if (txt && txt.length >= 5 && txt.length <= 400) {
+                  const isActionText = /^(me gusta|responder|compartir|\d+\s*(hace|hrs|horas|días|dias|seg|min|ayer|just now|ver más|ver traducción|hide))/i;
+                  if (!isActionText.test(txt)) {
+                    const key = `${name.toLowerCase()}|${txt.slice(0, 80)}`;
+                    if (!seenComm.has(key)) {
+                      seenComm.add(key);
+                      comments.push({ author_name: name, profile_url: url, comment_text: txt });
+                      break;
+                    }
+                  }
+                }
+              }
+            }
+            if (comments.length > 0) break;
+          }
+          if (comments.length > 0) break;
+        }
+      }
+
       commentStats = {
         blocks: comments.length,
         withAuthor: comments.filter((c) => c.author_name).length
@@ -867,4 +971,4 @@ window.__gameaCapturePostData = async function () {
       diagnostic: { platform, error: err.message, reactionLinks: 0, commentBlocks: 0 },
     };
   }
-})();
+};
