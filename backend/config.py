@@ -61,10 +61,8 @@ class Settings(BaseSettings):
     POSTGRES_PORT: int = Field(default=5432)
     POSTGRES_DB: str = Field(default="gamea_social_monitor")
     POSTGRES_USER: str = Field(default="gamea_admin")
-    POSTGRES_PASSWORD: str = Field(default="gamea_secure_password_dev_change_in_prod")
-    DATABASE_URL: str = Field(
-        default="postgresql+asyncpg://gamea_admin:gamea_secure_password_dev_change_in_prod@localhost:5432/gamea_social_monitor"
-    )
+    POSTGRES_PASSWORD: str = Field(default="")
+    DATABASE_URL: str = Field(default="")
     DATABASE_URL_SYNC: str = Field(default="")
     # Principio XXI: La persistencia SIEMPRE es PostgreSQL. El fallback a SQLite es
     # opt-in explícito (tests / emergencias) y jamás se activa de forma silenciosa.
@@ -75,7 +73,7 @@ class Settings(BaseSettings):
     def assemble_async_db_url(cls, v: str | None, info: ValidationInfo) -> str:
         server = info.data.get("POSTGRES_SERVER")
         user = info.data.get("POSTGRES_USER", "gamea_admin")
-        pwd = info.data.get("POSTGRES_PASSWORD", "gamea_secure_password_dev_change_in_prod")
+        pwd = info.data.get("POSTGRES_PASSWORD", "")
         port = info.data.get("POSTGRES_PORT", 5432)
         db = info.data.get("POSTGRES_DB", "gamea_social_monitor")
 
@@ -104,7 +102,7 @@ class Settings(BaseSettings):
             return str(async_url).replace("postgresql+asyncpg://", "postgresql+psycopg2://", 1)
         server = info.data.get("POSTGRES_SERVER", "localhost")
         user = info.data.get("POSTGRES_USER", "gamea_admin")
-        pwd = info.data.get("POSTGRES_PASSWORD", "gamea_secure_password_dev_change_in_prod")
+        pwd = info.data.get("POSTGRES_PASSWORD", "")
         port = info.data.get("POSTGRES_PORT", 5432)
         db = info.data.get("POSTGRES_DB", "gamea_social_monitor")
         return f"postgresql+psycopg2://{user}:{pwd}@{server}:{port}/{db}"
@@ -120,11 +118,11 @@ class Settings(BaseSettings):
     CELERY_RESULT_BACKEND: str = Field(default="redis://localhost:6379/1")
 
     # Seguridad y Criptografía (Principio XX)
-    JWT_SECRET_KEY: str = Field(default="dev_secret_key_change_in_production_min_32_bytes_long_ok")
+    JWT_SECRET_KEY: str = Field(default="")
     JWT_ALGORITHM: str = Field(default="HS256")
     ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=30)
     REFRESH_TOKEN_EXPIRE_DAYS: int = Field(default=7)
-    FIELD_ENCRYPTION_KEY: str = Field(default="dGhpcy1pcy1hLXNhbXBsZS1mZXJuZXQta2V5LTMyYnl0ZXM=")
+    FIELD_ENCRYPTION_KEY: str = Field(default="")
 
     # Redes Sociales — Facebook Graph API
     FACEBOOK_APP_ID: str = Field(default="")

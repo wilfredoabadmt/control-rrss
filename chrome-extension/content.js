@@ -468,9 +468,6 @@ window.__gameaCapturePostData = async function () {
     const cleanText = (t) => (t || '').replace(/^[·•\s]+/, '').replace(/\s+/g, ' ').trim();
     const linkSamples = [];
 
-    // Initialize diagnostic.sampleLinks for TikTok branch
-    let sampleLinks = [];
-
     function pickAuthorLink(container) {
       for (const a of container.querySelectorAll('a[href]')) {
         const txt = cleanText(a.innerText || a.textContent);

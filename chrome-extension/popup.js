@@ -78,14 +78,23 @@ captureBtn.addEventListener('click', async () => {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!tab || !tab.id) throw new Error('No se detectó pestaña activa.');
 
+    // Inyectar content.js si no está ya inyectado
     await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       files: ['content.js'],
     });
 
+    // Esperar a que la función esté disponible (pequeña pausa para asegurar que se definió)
+    await new Promise(r => setTimeout(r, 500));
+
     const [{ result }] = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
-      func: () => window.__gameaCapturePostData(),
+      func: () => {
+        if (typeof window.__gameaCapturePostData !== 'function') {
+          throw new Error('La función de contenido no está disponible después de la inyección.');
+        }
+        return window.__gameaCapturePostData();
+      },
     });
 
     // Manejar caso donde result sea null (error en ejecución del contenido)
@@ -162,11 +171,15 @@ captureBtn.addEventListener('click', async () => {
     console.log('DEBUG: API URL:', stored.apiUrl);
     console.log('DEBUG: Payload:', JSON.stringify(payload).substring(0, 500));
 
+    const requestId = Math.random().toString(36).substring(2, 15);
+    console.log('DEBUG: Request ID:', requestId);
+
     const apiResp = await fetch(`${stored.apiUrl}/api/v1/monitoring/hub/auto-capture`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${stored.token}`,
+        'X-Request-ID': requestId,
       },
       body: JSON.stringify(payload),
     });
