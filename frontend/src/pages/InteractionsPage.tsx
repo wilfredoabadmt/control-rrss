@@ -1498,6 +1498,8 @@ export const InteractionsPage: React.FC<InteractionsPageProps> = ({ onNavigate }
           marginBottom: '22px',
           background: 'rgba(15, 23, 42, 0.75)',
           border: '1px solid rgba(255, 255, 255, 0.1)',
+          position: 'relative',
+          zIndex: showPostSelectorDropdown ? 80 : undefined,
         }}
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>

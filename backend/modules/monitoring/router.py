@@ -249,10 +249,18 @@ async def clean_manual_audits(
 ):
     from modules.interactions.models import Interaction
     from modules.verification.models import Verification
-    from sqlalchemy import delete
+    from sqlalchemy import delete, or_
 
     await db.execute(delete(Verification).where(Verification.verification_method == "MANUAL_OPERATOR"))
-    await db.execute(delete(Interaction).where(Interaction.capture_method == "MANUAL_IMPORT"))
+    await db.execute(
+        delete(Interaction).where(
+            Interaction.capture_method == "MANUAL_IMPORT",
+            or_(
+                Interaction.raw_payload_ref.is_(None),
+                Interaction.raw_payload_ref.not_like("%EXTENSION_AUTO_CAPTURE%"),
+            ),
+        )
+    )
     await db.commit()
     invalidate_all_caches()
     return {"message": "Manual audits cleared", "cleared_by": current_user.email}

@@ -2317,7 +2317,26 @@ class MonitoringHubService:
         Obtiene el historial de capturas automáticas (extensiones, scrapers, polling manual).
         Trazabilidad completa de interacciones capturadas con origen determinado.
         """
-        from modules.publications.schemas import PublicationBrief
+        platform_filter = (platform or "").strip().upper()
+        source_filter = (capture_source or "").strip().upper()
+        method_filter = (capture_method or "").strip().upper()
+        if platform_filter in ("", "ALL"):
+            platform_filter = None
+        if source_filter in ("", "ALL"):
+            source_filter = None
+        if method_filter in ("", "ALL"):
+            method_filter = None
+
+        # Se consulta un bloque mayor al solicitado porque la paginación final se
+        # aplica en memoria, tras fusionar capturas de extensión y sincronizaciones.
+        fetch_cap = max((limit + offset) * 3, 100)
+
+        extension_conditions = [
+            Interaction.capture_method == CaptureMethod.MANUAL_IMPORT.value,
+            Interaction.raw_payload_ref.like("%EXTENSION_AUTO_CAPTURE%"),
+        ]
+
+        captures: list[CaptureHistoryItem] = []
 
         capture_sources_config = [
             CaptureSourceItem(name="EXTENSION_AUTO_CAPTURE", icon="chrome", color="#4285F4", description="Extensión Chrome/Edge - Capturas 1-click"),
@@ -2329,128 +2348,251 @@ class MonitoringHubService:
             CaptureSourceItem(name="BACKFILL", icon="history", color="#607D8B", description="Backfill - Recuperación histórica"),
         ]
 
-        # Construir consulta principal sobre ExternalSyncJob y Interaction
-        stmt = (
+        # ------------------------------------------------------------------
+        # 1) Capturas de la extensión de Chrome (auto-capture 1-click).
+        #    Se agrupan por publicación: cada post capturado es una fila.
+        # ------------------------------------------------------------------
+        ext_stmt = (
+            select(
+                Interaction.publication_id,
+                func.max(Interaction.captured_at).label("captured_at"),
+                func.count(Interaction.id).label("interaction_count"),
+                func.count(Interaction.id)
+                .filter(Interaction.interaction_type == "LIKE")
+                .label("reaction_count"),
+                func.count(Interaction.id)
+                .filter(Interaction.interaction_type == "COMMENT")
+                .label("comment_count"),
+            )
+            .select_from(Interaction)
+            .where(*extension_conditions, Interaction.publication_id.is_not(None))
+            .group_by(Interaction.publication_id)
+            .order_by(func.max(Interaction.captured_at).desc())
+            .limit(fetch_cap)
+        )
+        if platform_filter:
+            ext_stmt = (
+                ext_stmt.join(Publication, Interaction.publication_id == Publication.id)
+                .join(SocialPlatform, Publication.platform_id == SocialPlatform.id)
+                .where(SocialPlatform.name == platform_filter)
+            )
+        extension_results = list((await db.execute(ext_stmt)).all())
+
+        extension_pub_ids = [row[0] for row in extension_results if row[0] is not None]
+        publications_by_id: dict[uuid.UUID, Publication] = {}
+        if extension_pub_ids:
+            pub_rows = (
+                await db.execute(
+                    select(Publication)
+                    .options(selectinload(Publication.platform))
+                    .where(Publication.id.in_(extension_pub_ids))
+                )
+            ).scalars().all()
+            publications_by_id = {pub.id: pub for pub in pub_rows}
+
+        matched_by_publication: dict[uuid.UUID, int] = {}
+        if extension_pub_ids:
+            matched_pub_stmt = (
+                select(
+                    Interaction.publication_id,
+                    func.count(func.distinct(Verification.employee_id)),
+                )
+                .select_from(Verification)
+                .join(Interaction, Verification.interaction_id == Interaction.id)
+                .where(
+                    Interaction.publication_id.in_(extension_pub_ids),
+                    *extension_conditions,
+                )
+                .group_by(Interaction.publication_id)
+            )
+            for pub_id, matched_count in (await db.execute(matched_pub_stmt)).all():
+                matched_by_publication[pub_id] = int(matched_count or 0)
+
+        for (
+            pub_id,
+            captured_at,
+            interaction_count,
+            reaction_count,
+            comment_count,
+        ) in extension_results:
+            pub = publications_by_id.get(pub_id)
+            if pub is None:
+                continue
+            platform_obj = pub.platform
+            platform_name = platform_obj.name if platform_obj else "UNKNOWN"
+            platform_display = (
+                (platform_obj.display_name or platform_name) if platform_obj else "Desconocida"
+            )
+            post_title = (pub.content_text or "").strip()[:120] or "Sin título"
+            captures.append(
+                CaptureHistoryItem(
+                    id=pub_id,
+                    captured_at=captured_at,
+                    platform=platform_name,
+                    platform_display=platform_display,
+                    post_url=pub.post_url,
+                    post_title=post_title,
+                    publication_id=pub_id,
+                    capture_source="EXTENSION_AUTO_CAPTURE",
+                    capture_method=CaptureMethod.MANUAL_IMPORT.value,
+                    source_platform_id=pub.platform_id,
+                    interaction_count=int(interaction_count or 0),
+                    reaction_count=int(reaction_count or 0),
+                    comment_count=int(comment_count or 0),
+                    employee_matched_count=matched_by_publication.get(pub_id, 0),
+                    status="COMPLETED",
+                )
+            )
+
+        # ------------------------------------------------------------------
+        # 2) Trabajos de sincronización externa (scraper / polling / batch).
+        #    Las interacciones se atribuyen al job solo si caen dentro de su
+        #    ventana temporal y pertenecen a publicaciones de la cuenta oficial.
+        # ------------------------------------------------------------------
+        job_join_conditions = and_(
+            Interaction.publication_id == Publication.id,
+            Interaction.captured_at >= ExternalSyncJob.started_at,
+            or_(
+                ExternalSyncJob.completed_at.is_(None),
+                Interaction.captured_at <= ExternalSyncJob.completed_at,
+            ),
+        )
+
+        job_stmt = (
             select(
                 ExternalSyncJob,
                 func.count(Interaction.id).label("interaction_count"),
-                func.count(Interaction.id).filter(
-                    Interaction.interaction_type == "LIKE"
-                ).label("reaction_count"),
-                func.count(Interaction.id).filter(
-                    Interaction.interaction_type == "COMMENT"
-                ).label("comment_count"),
+                func.count(Interaction.id)
+                .filter(Interaction.interaction_type == "LIKE")
+                .label("reaction_count"),
+                func.count(Interaction.id)
+                .filter(Interaction.interaction_type == "COMMENT")
+                .label("comment_count"),
             )
             .select_from(ExternalSyncJob)
             .outerjoin(
-                Interaction,
-                and_(
-                    Interaction.publication_id == ExternalSyncJob.institutional_account_id,
-                    Interaction.captured_at >= ExternalSyncJob.started_at,
-                ),
+                Publication,
+                Publication.institutional_account_id
+                == ExternalSyncJob.institutional_account_id,
             )
-            .group_by(ExternalSyncJob.id)
-            .order_by(ExternalSyncJob.started_at.desc())
-            .limit(limit)
-            .offset(offset)
+            .outerjoin(Interaction, job_join_conditions)
         )
+        if platform_filter:
+            job_stmt = job_stmt.where(
+                ExternalSyncJob.platform_id.in_(
+                    select(SocialPlatform.id).where(SocialPlatform.name == platform_filter)
+                )
+            )
+        job_stmt = (
+            job_stmt.group_by(ExternalSyncJob.id)
+            .order_by(ExternalSyncJob.started_at.desc())
+            .limit(fetch_cap)
+            .options(
+                selectinload(ExternalSyncJob.platform),
+                selectinload(ExternalSyncJob.institutional_account),
+            )
+        )
+        job_results = list((await db.execute(job_stmt)).all())
 
-        # Filtrar por plataforma si se especifica
-        if platform and platform.upper() != "ALL":
-            stmt = stmt.join(SocialPlatform).where(SocialPlatform.name == platform.upper())
+        job_ids = [row[0].id for row in job_results]
+        matched_by_job: dict[uuid.UUID, int] = {}
+        if job_ids:
+            matched_job_stmt = (
+                select(
+                    ExternalSyncJob.id,
+                    func.count(func.distinct(Verification.employee_id)),
+                )
+                .select_from(ExternalSyncJob)
+                .outerjoin(
+                    Publication,
+                    Publication.institutional_account_id
+                    == ExternalSyncJob.institutional_account_id,
+                )
+                .outerjoin(Interaction, job_join_conditions)
+                .outerjoin(Verification, Verification.interaction_id == Interaction.id)
+                .where(ExternalSyncJob.id.in_(job_ids))
+                .group_by(ExternalSyncJob.id)
+            )
+            for job_id, matched_count in (await db.execute(matched_job_stmt)).all():
+                matched_by_job[job_id] = int(matched_count or 0)
 
-        results = list((await db.execute(stmt)).all())
-
-        total_interactions = 0
-        total_reactions = 0
-        total_comments = 0
-        captures: list[CaptureHistoryItem] = []
-
-        for row in results:
+        for row in job_results:
             sync_job: ExternalSyncJob = row[0]
-            interaction_count = row[1] or 0
-            reaction_count = row[2] or 0
-            comment_count = row[3] or 0
+            interaction_count = int(row[1] or 0)
+            reaction_count = int(row[2] or 0)
+            comment_count = int(row[3] or 0)
 
-            total_interactions += interaction_count
-            total_reactions += reaction_count
-            total_comments += comment_count
+            job_type = (sync_job.job_type or "").upper()
+            api_version = (sync_job.api_version or "").upper()
+            sync_status = (sync_job.status or "").upper()
+            created = int(sync_job.records_created or 0)
+            processed = int(sync_job.records_processed or 0)
 
-            # Determinar capture_source y capture_method
-            capture_source_val = "POLLING"  # valor por defecto
-            capture_method_val = "POLLING"
+            capture_source_val = "POLLING"
+            capture_method_val = CaptureMethod.POLLING.value
 
-            if sync_job.job_type == "FETCH_POSTS":
-                if "EXTENSION" in sync_job.api_version or sync_job.status == "COMPLETED":
-                    capture_source_val = "EXTENSION_AUTO_CAPTURE"
-                    capture_method_val = "EXTENSION_AUTO_CAPTURE"
-                else:
-                    capture_source_val = "SCRAPER"
-                    capture_method_val = "SCRAPER"
-            elif sync_job.status == "COMPLETED":
-                if sync_job.records_created > sync_job.records_processed // 2:
+            if "EXTENSION" in api_version:
+                capture_source_val = "EXTENSION_AUTO_CAPTURE"
+                capture_method_val = CaptureMethod.MANUAL_IMPORT.value
+            elif "SCRAPER" in api_version:
+                capture_source_val = "SCRAPER"
+            elif job_type == "FETCH_POSTS":
+                if sync_status == "COMPLETED" and processed > 0 and created > processed // 2:
                     capture_source_val = "BATCH_PARSE"
                     capture_method_val = "BATCH_PARSE"
                 else:
-                    capture_source_val = "POLLING"
-                    capture_method_val = "POLLING"
+                    capture_source_val = "SCRAPER"
+            elif sync_status == "COMPLETED" and processed > 0 and created > processed // 2:
+                capture_source_val = "BATCH_PARSE"
+                capture_method_val = "BATCH_PARSE"
 
-            # Obtener información de la publicación
-            stmt_pub = (
-                select(Publication)
-                .options(selectinload(Publication.platform))
-                .where(Publication.id == sync_job.institutional_account_id)
+            platform_obj = sync_job.platform
+            platform_name = platform_obj.name if platform_obj else "UNKNOWN"
+            platform_display = (
+                (platform_obj.display_name or platform_name) if platform_obj else "Desconocida"
             )
-            pub = (await db.execute(stmt_pub)).scalar_one_or_none()
+            account = sync_job.institutional_account
+            account_name = account.account_name if account else None
+            post_title = account_name or f"Sincronización {sync_job.job_type or 'N/A'}"
 
-            # Contar funcionarios identificados
-            if pub:
-                stmt_verifications = (
-                    select(func.count(Verification.id))
-                    .where(
-                        Verification.interaction_id.in_(
-                            select(Interaction.id).where(
-                                Interaction.publication_id == pub.id
-                            )
-                        )
-                    )
+            captures.append(
+                CaptureHistoryItem(
+                    id=sync_job.id,
+                    captured_at=sync_job.started_at,
+                    platform=platform_name,
+                    platform_display=platform_display,
+                    post_url=None,
+                    post_title=post_title,
+                    publication_id=None,
+                    capture_source=capture_source_val,
+                    capture_method=capture_method_val,
+                    source_platform_id=sync_job.platform_id,
+                    interaction_count=interaction_count,
+                    reaction_count=reaction_count,
+                    comment_count=comment_count,
+                    employee_matched_count=matched_by_job.get(sync_job.id, 0),
+                    status=sync_job.status,
                 )
-                matched_employee_count = (await db.execute(stmt_verifications)).scalar() or 0
-            else:
-                matched_employee_count = 0
-
-            # Buscar post_url en las verificaciones o interactions
-            post_url_val = None
-            if pub and pub.post_url:
-                post_url_val = pub.post_url
-
-            capture_item = CaptureHistoryItem(
-                id=sync_job.id,
-                captured_at=sync_job.started_at,
-                platform=sync_job.platform_id.name if sync_job.platform_id else "UNKNOWN",
-                platform_display=(sync_job.institutional_account_id.name if sync_job.institutional_account_id else "N/A"),
-                post_url=post_url_val,
-                post_title=(sync_job.institutional_account_id.display_name if sync_job.institutional_account_id else "Sin título"),
-                publication_id=sync_job.institutional_account_id,
-                capture_source=capture_source_val,
-                capture_method=capture_method_val,
-                source_platform_id=sync_job.platform_id,
-                interaction_count=interaction_count,
-                reaction_count=reaction_count,
-                comment_count=comment_count,
-                employee_matched_count=matched_employee_count,
-                status=sync_job.status,
             )
-            captures.append(capture_item)
 
+        # Los filtros de origen/método se aplican en memoria porque las filas
+        # provienen de fuentes heterogéneas (extensión + jobs de sincronización).
+        if source_filter:
+            captures = [c for c in captures if c.capture_source == source_filter]
+        if method_filter:
+            captures = [c for c in captures if c.capture_method == method_filter]
+        captures.sort(key=lambda c: c.captured_at, reverse=True)
+
+        # Los totales se calculan sobre el conjunto filtrado completo; la lista de
+        # capturas se pagina al final respetando limit/offset.
         return CaptureHistoryResponse(
             total_captures=len(captures),
-            total_interactions=total_interactions,
-            total_reactions=total_reactions,
-            total_comments=total_comments,
+            total_interactions=sum(c.interaction_count for c in captures),
+            total_reactions=sum(c.reaction_count for c in captures),
+            total_comments=sum(c.comment_count for c in captures),
             total_matched_employees=sum(c.employee_matched_count for c in captures),
             capture_sources=capture_sources_config,
-            captures=captures,
+            captures=captures[offset : offset + limit],
         )
 
     # -------------------------------------------------------------------------
@@ -3213,6 +3355,10 @@ class MonitoringHubService:
                 interaction.interaction_type = "LIKE"
                 interaction.raw_payload_ref = _safe_raw_payload_ref(payload_dict)
 
+            is_extension_source = "EXTENSION" in (source_label or "").upper()
+            verification_method_val = (
+                "EXTENSION_AUTO_CAPTURE" if is_extension_source else "BATCH_REACTION_MATCHER"
+            )
             stmt_ver = select(Verification).where(
                 Verification.interaction_id == interaction.id,
                 Verification.employee_id == emp_ci,
@@ -3223,7 +3369,7 @@ class MonitoringHubService:
                     interaction_id=interaction.id,
                     employee_id=emp_ci,
                     verification_status=VerificationStatus.CONFIRMED.value,
-                    verification_method="BATCH_REACTION_MATCHER",
+                    verification_method=verification_method_val,
                     verified_at=now_dt,
                     verified_by_user_id=str(current_user.id),
                     explanation=f"Reacción {react_val} importada y verificada contra padrón de funcionarios por {current_user.email}.",
@@ -3232,6 +3378,7 @@ class MonitoringHubService:
                 await db.flush()
             else:
                 verification.verification_status = VerificationStatus.CONFIRMED.value
+                verification.verification_method = verification_method_val
                 verification.verified_at = now_dt
                 verification.verified_by_user_id = str(current_user.id)
                 verification.explanation = f"Reacción {react_val} actualizada por {current_user.email}."
@@ -3890,6 +4037,15 @@ class MonitoringHubService:
                             explanation=f"Comentario capturado automáticamente vía extensión y cruzado por {match_reason}.",
                         )
                         db.add(verification)
+                        await db.flush()
+                    else:
+                        verification.verification_status = VerificationStatus.CONFIRMED.value
+                        verification.verification_method = "EXTENSION_AUTO_CAPTURE"
+                        verification.verified_at = now_dt
+                        verification.verified_by_user_id = str(current_user.id)
+                        verification.explanation = (
+                            f"Comentario capturado automáticamente vía extensión y reconfirmado por {match_reason}."
+                        )
                         await db.flush()
 
                     if emp_ci not in seen_comment_emp_ids:
