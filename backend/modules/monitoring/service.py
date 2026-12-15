@@ -86,6 +86,7 @@ from modules.shared.enums import (
     VerificationStatus,
 )
 from modules.shared.name_matching import (
+    EmployeeNameMatcher,
     _employee_variants,
     best_employee_match,
     extract_social_handle,
@@ -906,7 +907,14 @@ class MonitoringHubService:
         """Obtiene la lista consolidada de funcionarios y personas en monitoreo activo con aislamiento individual."""
         stmt = (
             select(Employee)
-            .where(Employee.status == EmployeeStatus.ACTIVE.value)
+            .where(
+                or_(
+                    Employee.status.in_(
+                        [EmployeeStatus.ACTIVE.value, "ACTIVO", "active", "activo", "Active", "Activo"]
+                    ),
+                    Employee.status.is_(None),
+                )
+            )
             .options(
                 selectinload(Employee.organizational_unit),
                 selectinload(Employee.position),
@@ -945,7 +953,14 @@ class MonitoringHubService:
         # Cargar cuentas sociales activas
         stmt_accounts = (
             select(SocialAccount)
-            .where(SocialAccount.binding_status == BindingStatus.ACTIVE.value)
+            .where(
+                or_(
+                    SocialAccount.binding_status.in_(
+                        [BindingStatus.ACTIVE.value, "ACTIVO", "active", "activo", "Active", "Activo"]
+                    ),
+                    SocialAccount.binding_status.is_(None),
+                )
+            )
             .options(selectinload(SocialAccount.platform))
         )
         accounts = list((await db.execute(stmt_accounts)).scalars().all())
@@ -3254,6 +3269,7 @@ class MonitoringHubService:
         e inserta/actualiza interacciones de reacción sin sobrescribir comentarios existentes.
         """
         employees, _, emp_by_handle = await MonitoringHubService._load_active_employees_and_handles(db)
+        name_matcher = EmployeeNameMatcher(employees)
         matched_results: list[MatchedEmployeeItem] = []
         unmatched_names: list[str] = []
         ambiguous_names: list[str] = []
@@ -3287,7 +3303,7 @@ class MonitoringHubService:
                     match_score = 1.0
 
             if not matched_emp:
-                match_result = best_employee_match(clean_name, employees)
+                match_result = name_matcher.match(clean_name)
                 if match_result.reason == "AMBIGUOUS":
                     if clean_name not in ambiguous_names:
                         ambiguous_names.append(clean_name)
@@ -3593,6 +3609,7 @@ class MonitoringHubService:
                     if h_url_pure and len(h_url_pure) >= 4:
                         emp_by_handle[h_url_pure] = emp
 
+            comment_name_matcher = EmployeeNameMatcher(employees)
             matched_results: list[MatchedEmployeeCommentItem] = []
             citizen_comments: list[ParsedCitizenCommentItem] = []
             ambiguous_names: list[str] = []
@@ -3636,7 +3653,7 @@ class MonitoringHubService:
 
                 # B. Cotejo difuso algorítmico contra el padrón municipal
                 if not matched_emp:
-                    match_res = best_employee_match(clean_author, employees)
+                    match_res = comment_name_matcher.match(clean_author)
                     if match_res.reason == "AMBIGUOUS":
                         if clean_author not in ambiguous_names:
                             ambiguous_names.append(clean_author)
@@ -3918,6 +3935,7 @@ class MonitoringHubService:
 
         if req.comments:
             employees, _, emp_by_handle = await MonitoringHubService._load_active_employees_and_handles(db)
+            comment_name_matcher = EmployeeNameMatcher(employees)
             now_dt = datetime.now(UTC)
             seen_comment_emp_ids: set[str] = set()
             seen_citizen_hashes: set[str] = set()
@@ -3955,7 +3973,7 @@ class MonitoringHubService:
                         match_score = 1.0
 
                 if not matched_emp:
-                    match_res = best_employee_match(clean_author, employees)
+                    match_res = comment_name_matcher.match(clean_author)
                     if match_res.reason == "AMBIGUOUS":
                         if clean_author not in ambiguous_names:
                             ambiguous_names.append(clean_author)

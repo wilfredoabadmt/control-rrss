@@ -1,885 +1,1381 @@
 /**
- * Script de extracción segura sobre DOM activo de Facebook o TikTok.
- * Se ejecuta únicamente cuando el operador presiona Capturar en el popup.
+ * Script de extracción sobre el DOM activo de Facebook o TikTok.
+ * Se ejecuta únicamente cuando el operador presiona "Capturar" en el popup.
+ *
+ * Devuelve:
+ * {
+ *   post_url, post_title, platform, reactions: [...], comments: [...], diagnostic: {...}
+ * }
  */
 window.__gameaCapturePostData = async function () {
   const href = window.location.href;
-  const isTikTok = /tiktok\.com/i.test(href);
-  const platform = isTikTok ? 'TIKTOK' : 'FACEBOOK';
-  // Detectar si estamos viendo un reel de Facebook
-  const isFacebookReel = !isTikTok && /\/(reel|\/video\/)(\/|$)/i.test(href);
+  const host = (window.location.hostname || '').toLowerCase();
+  const isTikTok = /(^|\.)tiktok\.com$/i.test(host);
+  const isFacebook = /(^|\.)facebook\.com$/i.test(host) || /(^|\.)fb\.watch$/i.test(host);
+  const platform = isTikTok ? 'TIKTOK' : isFacebook ? 'FACEBOOK' : 'UNKNOWN';
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-  function inferReactionType(labelText) {
-    const t = (labelText || '').toLowerCase();
-    if (t.includes('encanta') || t.includes('love')) return 'LOVE';
-    if (t.includes('importa') || t.includes('care')) return 'CARE';
-    if (t.includes('divierte') || t.includes('haha')) return 'HAHA';
-    if (t.includes('asombra') || t.includes('wow')) return 'WOW';
-    if (t.includes('entristece') || t.includes('sad')) return 'SAD';
-    if (t.includes('enoja') || t.includes('angry')) return 'ANGRY';
-    return 'LIKE';
-  }
 
   const reactions = [];
   const comments = [];
   const seenReact = new Set();
+  const seenReactNames = new Set();
   const seenComm = new Set();
 
-  // Helper to check if URL is a post link (needed early for Reels)
-  // NOTA: para Reels, excluimos 'reel' de esta lista para permitir enlaces de perfiles
-  function isPostLink(url, allowReel = true) {
-    let path = url || '';
-    try {
-      path = new URL(url, location.origin).pathname;
-    } catch (_) {
-      path = String(path).split(/[?#]/)[0];
-    }
-    // Normalizar: quitar barra final
-    path = path.replace(/\/+$/, '');
-    // Un path es de publicación si:
-    // 1. Termina exactamente en /reel, /photo, /posts, /video, /watch, /share, /story
-    // 2. O contiene /photo.php, /permalink.php
-    const postPathPatterns = [
-      /\/reel$/,
-      /\/photo$/,
-      /\/posts\/?$/,
-      /\/videos\/?$/,
-      /\/watch$/,
-      /\/share$/,
-      /\/story$/,
-      /\/photo\.php$/,
-      /\/permalink\.php$/,
-      /\/posts\/\d+$/,
-      /\/videos\/\d+$/,
-    ];
-    return postPathPatterns.some((p) => p.test(path));
+  const diagnostic = {
+    platform,
+    supported: isTikTok || isFacebook,
+    reactionDialogOpen: false,
+    reactionAttemptedOpen: false,
+    reactionSummaryCandidates: 0,
+    reactionRoots: 0,
+    reactionScrollSteps: 0,
+    reactionLoadMoreClicks: 0,
+    dialogs: 0,
+    reactionLinks: 0,
+    reactionCandidates: 0,
+    commentBlocks: 0,
+    commentBlocksWithAuthor: 0,
+    sampleLinks: [],
+  };
+
+  const ACTION_WORDS =
+    /^(me gusta|me encanta|me importa|me divierte|me asombra|me entristece|me enoja|responder|reply|compartir|share|comentar|comment|enviar|send|seguir|follow|agregar|añadir|ver m[áa]s|see more|ver traducci[oó]n|see translation|view translation|ocultar|hide|editar|edit|eliminar|delete|todos|cerrar|close|like|love|care|haha|wow|sad|angry|más relevante|most relevant|top fan|fan destacado|autor|author|administrador|admin)$/i;
+
+  const TIME_ONLY =
+    /^(\d+\s*[smhdw]|\d+\s*(min|minuto|minutos|h|hr|hrs|hora|horas|d|día|días|sem|semana|semanas|mes|meses|año|años)s?|hace \d+.*|\d+\s+(day|days|week|weeks|month|months|year|years|hour|hours|minute|minutes|second|seconds|mo|y|w|d|h|m|s)\s*(ago)?|ayer|yesterday|just now|ahora|now)$/i;
+
+  const REACTION_COUNT_WORD =
+    /(?:\d[\d.,\s]*(?:mil|millones?|k|m|b)?\s*(?:reacciones|reactions)\b)|(?:\b(?:reacciones|reactions)\s*[:·]?\s*\d[\d.,\s]*(?:mil|millones?|k|m|b)?)/i;
+
+  const STRONG_REACTION_SUMMARY =
+    /qui[eé]n reaccion|who reacted|personas que reaccionaron|people who reacted|ver (?:las |todas las |m[áa]s )?reacciones|see (?:all |more )?reactions|todas las reacciones|all reactions|les gusta esto|likes this|y \d+ personas m[áa]s|and \d+ others/i;
+
+  const REACTION_SUMMARY_LABEL_ROOT =
+    /^(todas las reacciones|reacciones|reactions|all reactions|personas que reaccionaron|people who reacted|qui[eé]n reaccion[oó]|who reacted|ver (?:las |todas las |m[áa]s )?reacciones|see (?:all |more )?reactions|ver qui[eé]n reaccion[oó]|reacciones de esta publicaci[oó]n)/i;
+
+  function cleanText(t) {
+    return String(t || '')
+      .replace(/\u00a0/g, ' ')
+      .replace(/^[·•\s]+/, '')
+      .replace(/\s+/g, ' ')
+      .trim();
   }
 
-  const diagnostic = { platform, reactionDialogOpen: undefined, dialogs: 0, reactionLinks: 0 };
+  function isUiLabel(txt) {
+    const s = cleanText(txt);
+    if (!s || s.length > 70) return false;
+    return /^(no le[ií]d[ao]s?|marcar como.*|ver (todo|todos|todas|anteriores|siguientes|m[áa]s|menos|perfil|publicaci[oó]n|reacciones?|comentarios?|qui[eé]n reaccion[oó]|resultados?|notificaciones?)|anteriores?|siguientes?|notificaciones?|mensajes?|chats?|contactos?|solicitudes?|buscar.*|configuraci[oó]n|ayuda|cerrar|atr[áa]s|volver|inicio|men[úu].*|iniciar sesi[oó]n|crear cuenta|idioma|espa[ñn]ol|english|pol[ií]tica.*|t[eé]rminos.*|privacidad|centro de ayuda|todas las reacciones?|reacciones?|reactions?|all reactions|personas que reaccionaron|people who reacted)$/i.test(
+      s
+    );
+  }
+
+  function isNoiseText(txt) {
+    const s = cleanText(txt);
+    if (!s) return true;
+    if (s.length < 2 || s.length > 90) return true;
+    if (ACTION_WORDS.test(s) || TIME_ONLY.test(s) || isUiLabel(s)) return true;
+    if (/^[\d\s.,:·•+\-]+$/.test(s)) return true;
+    if (/^(ver (m[áa]s|traducci[óo]n|respuestas|comentarios)|see (more|translation|replies|comments))$/i.test(s)) {
+      return true;
+    }
+    if (/^[·•\s]+$/.test(s)) return true;
+    return false;
+  }
+
+  function isNoiseCommentText(txt) {
+    const s = cleanText(txt);
+    if (!s) return true;
+    if (ACTION_WORDS.test(s) || TIME_ONLY.test(s) || isUiLabel(s)) return true;
+    if (/^[\d\s.,:·•+\-]+$/.test(s)) return true;
+    if (/^(ver (m[áa]s|traducci[óo]n|respuestas|comentarios)|see (more|translation|replies|comments))$/i.test(s)) {
+      return true;
+    }
+    if (/^[·•\s]+$/.test(s)) return true;
+    return false;
+  }
+
+  function parseUrl(url) {
+    try {
+      return new URL(url, window.location.origin);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function isFacebookHost(u) {
+    return !!u && /(^|\.)facebook\.com$/i.test(u.hostname);
+  }
+
+  function isPostLink(url) {
+    const u = parseUrl(url);
+    if (!u) return false;
+    const path = u.pathname.replace(/\/+$/, '');
+    if (!path) return false;
+    if (/^\/(?:permalink\.php|photo\.php|story\.php|video\.php)(?:\/|$)/i.test(path)) return true;
+    if (/\/(?:posts?|videos?|reels?|photos?)\/[^/]+/i.test(path)) return true;
+    if (/^\/(?:posts?|videos?|reels?|photos?|watch|share|story|stories|reactions?)(?:\/|$)/i.test(path)) {
+      return true;
+    }
+    return false;
+  }
+
+  function isFacebookProfileUrl(url) {
+    const u = parseUrl(url);
+    if (!isFacebookHost(u)) return false;
+    if (isPostLink(url)) return false;
+    const path = u.pathname.replace(/\/+$/, '');
+    if (!path) return false;
+    if (/^\/groups\/[^/]+\/user\/[^/]+/i.test(path)) return true;
+    if (
+      /^\/(?:reactions?|hashtag|search|home\.php|login|login\.php|settings|notifications|messages|friends|bookmarks|watch|reels?|stories|story|share|help|policy|policies|privacy|terms|about|groups?|events?|marketplace|gaming|fundraisers?|ads|business|developers|instagram|connect)(?:\/|$)/i.test(
+        path
+      )
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  function profileKey(url, name) {
+    const u = parseUrl(url);
+    if (u && /(facebook\.com|tiktok\.com)$/i.test(u.hostname.replace(/^www\./i, ''))) {
+      let path = u.pathname.replace(/\/+$/, '').toLowerCase();
+      if (path === '/profile.php') {
+        const id = u.searchParams.get('id');
+        if (id) path += `?id=${id}`;
+      }
+      return `${u.hostname.replace(/^www\./i, '').toLowerCase()}${path}`;
+    }
+    return `name:${String(name || '').toLowerCase()}`;
+  }
+
+  function addSampleLink(txt, url) {
+    if (diagnostic.sampleLinks.length >= 6) return;
+    const sample = `${String(txt || '').slice(0, 24)} → ${String(url || '').slice(0, 70)}`;
+    if (!diagnostic.sampleLinks.includes(sample)) diagnostic.sampleLinks.push(sample);
+  }
+
+  function isVisible(el) {
+    return !!(el && (el.offsetWidth || el.offsetHeight || el.getClientRects().length));
+  }
+
+  function isButtonLike(el) {
+    if (!el) return false;
+    return (
+      el.matches('button, [role="button"], input[type="button"], input[type="submit"]') ||
+      el.getAttribute('role') === 'button' ||
+      el.getAttribute('tabindex') === '0'
+    );
+  }
+
+  function isReplyButton(el) {
+    if (!el) return false;
+    const txt = cleanText(el.innerText || el.textContent || '');
+    const al = cleanText(el.getAttribute('aria-label') || '');
+    return /^(responder|reply)$/i.test(txt) || /^(responder|reply)\b/i.test(al);
+  }
+
+  function matchReactionType(labelText) {
+    const t = String(labelText || '').toLowerCase();
+    if (!t) return null;
+    if (/\b(me encanta|love)\b/.test(t)) return 'LOVE';
+    if (/\b(me importa|care)\b/.test(t)) return 'CARE';
+    if (/\b(me divierte|haha|jaja)\b/.test(t)) return 'HAHA';
+    if (/\b(me asombra|wow)\b/.test(t)) return 'WOW';
+    if (/\b(me entristece|sad)\b/.test(t)) return 'SAD';
+    if (/\b(me enoja|angry)\b/.test(t)) return 'ANGRY';
+    if (/\b(me gusta|like)\b/.test(t)) return 'LIKE';
+    return null;
+  }
+
+  function isMetadataText(txt) {
+    const s = cleanText(txt);
+    if (!s) return true;
+    return /\b(amigos? en com[úu]n|mutual friends?|seguidores|followers|reaccion[oó]|reacted|reaction|coment[oó]|commented|comparti[oó]|shared|respondi[oó]|replied|follow|siguiendo|seguir|agregar amigo|añadir amigo|agregar a amigos|solicitud enviada|ver perfil|view profile)\b/i.test(
+      s
+    );
+  }
+
+  function cleanPersonName(raw) {
+    let s = cleanText(raw);
+    if (!s) return '';
+    s = s.replace(
+      /\s*[·•|]\s*(seguir|siguiendo|agregar.*|añadir.*|amigo.*|amiga.*|top fan|fan destacado|autor|author|administrador|admin|te sigue|follow back|ver perfil|ver publicaci[oó]n|solicitud enviada|pendiente)\s*$/i,
+      ''
+    );
+    s = s.replace(
+      /\s+(seguir|siguiendo|agregar amigo|añadir amigo|agregar a amigos|top fan|fan destacado|autor|author|administrador|admin|te sigue|follow back|ver perfil|ver publicaci[oó]n|solicitud enviada|pendiente)\s*$/i,
+      ''
+    );
+    s = s.replace(/\s*\((?:autor|author|admin|administrador|top fan|fan destacado)\)\s*$/i, '');
+    return cleanText(s);
+  }
+
+  function chooseNameText(link) {
+    if (!link) return '';
+    const candidates = [];
+    const pushCandidate = (raw) => {
+      const cleaned = cleanPersonName(raw);
+      if (!cleaned || isNoiseText(cleaned) || isMetadataText(cleaned)) return;
+      if (!/\p{L}/u.test(cleaned)) return;
+      const tokens = cleaned.split(/\s+/).filter(Boolean);
+      let score = 0;
+      if (cleaned.length >= 3 && cleaned.length <= 70) score += 2;
+      if (tokens.length >= 2 && tokens.length <= 5) score += 2;
+      if (tokens.length === 1 && cleaned.length >= 3) score += 1;
+      if (!/\d/.test(cleaned)) score += 1;
+      candidates.push({ text: cleaned, score, order: candidates.length });
+    };
+
+    const leafEls = Array.from(link.querySelectorAll('span, strong, div, p')).filter((el) => {
+      if (el.closest('svg, script, style')) return false;
+      return !Array.from(el.children).some((child) => cleanText(child.innerText || child.textContent || ''));
+    });
+    for (const el of leafEls) pushCandidate(el.innerText || el.textContent || '');
+    pushCandidate(link.innerText || link.textContent || '');
+
+    if (!candidates.length) return '';
+    candidates.sort((a, b) => b.score - a.score || a.order - b.order);
+    return candidates[0].text.slice(0, 90);
+  }
+
+  function chooseNameFromRow(row) {
+    if (!row) return '';
+    const candidates = [];
+    for (const el of row.querySelectorAll('span, div, strong, a, p')) {
+      if (el.closest('svg, script, style')) continue;
+      const actionBtn = el.closest('button, [role="button"]');
+      if (actionBtn && actionBtn !== row && row.contains(actionBtn)) continue;
+      const hasChildText = Array.from(el.children).some((child) =>
+        cleanText(child.innerText || child.textContent || '')
+      );
+      if (hasChildText) continue;
+      const txt = cleanPersonName(el.innerText || el.textContent || '');
+      if (!txt || isNoiseText(txt) || isMetadataText(txt)) continue;
+      if (!/\p{L}/u.test(txt)) continue;
+      const tokens = txt.split(/\s+/).filter(Boolean);
+      candidates.push({
+        text: txt,
+        score: (tokens.length >= 2 ? 2 : 1) + (txt.length <= 70 ? 1 : 0),
+      });
+    }
+    candidates.sort((a, b) => b.score - a.score);
+    return candidates.length ? candidates[0].text.slice(0, 90) : '';
+  }
+
+  function inferReactionFromRow(anchor) {
+    let node = anchor;
+    let foundLike = null;
+    for (let depth = 0; depth < 4 && node && node !== document.body; depth++, node = node.parentElement) {
+      const anchorsInNode = node.querySelectorAll ? node.querySelectorAll('a[href]').length : 0;
+      if (depth > 0 && anchorsInNode > 4) break;
+      const labelEls = node.querySelectorAll ? node.querySelectorAll('[aria-label], img[alt], [title]') : [];
+      for (const el of labelEls) {
+        const label = `${el.getAttribute('aria-label') || ''} ${el.getAttribute('alt') || ''} ${
+          el.getAttribute('title') || ''
+        }`;
+        const type = matchReactionType(label);
+        if (!type) continue;
+        if (type !== 'LIKE') return type;
+        if (!foundLike) foundLike = 'LIKE';
+      }
+      if (node.getAttribute && node.getAttribute('role') === 'listitem') break;
+    }
+    return foundLike || 'LIKE';
+  }
+
+  // ---------------------------------------------------------------------------
+  // Lectura de reacciones de Facebook
+  // ---------------------------------------------------------------------------
+
+  function isReactionHeadingText(txt) {
+    const s = cleanText(txt);
+    if (!s) return false;
+    if (
+      /^(todas las reacciones|reacciones|reactions|all reactions|personas que reaccionaron|people who reacted)(\s*\(?\d[\d.,\s]*(?:mil|millones?|k|m|b)?\)?)?$/i.test(
+        s
+      )
+    ) {
+      return true;
+    }
+    return /^\d[\d.,\s]*(?:mil|millones?|k|m|b)?\s+(reacciones|reactions)$/i.test(s);
+  }
+
+  function isReactionHeadingLike(txt) {
+    const s = cleanText(txt);
+    if (!s || s.length > 120) return false;
+    if (/notificaci|notification|mensaje|message|comentario|comment/i.test(s)) return false;
+    return (
+      isReactionHeadingText(s) ||
+      STRONG_REACTION_SUMMARY.test(s) ||
+      /(^|\b)(reaccionaron|reacted|reacciones|reactions)(\b|$)/i.test(s)
+    );
+  }
+
+  function hasStrongReactionMarker(root) {
+    if (!root) return false;
+    const label = cleanText((root.getAttribute && root.getAttribute('aria-label')) || '');
+    if (label) {
+      if (REACTION_SUMMARY_LABEL_ROOT.test(label) || REACTION_COUNT_WORD.test(label)) return true;
+      if (
+        /reacci[oó]n|reaction|reaccionaron|reacted/i.test(label) &&
+        !/notificaci|notification|comentario|comment/i.test(label)
+      ) {
+        return true;
+      }
+    }
+    let checked = 0;
+    const headings = root.querySelectorAll('[role="heading"], h1, h2, h3, h4, strong');
+    for (const h of headings) {
+      if (h.closest && h.closest('[role="listitem"]')) continue;
+      const txt = cleanText(h.innerText || h.textContent || '');
+      if (txt && txt.length <= 120 && isReactionHeadingLike(txt)) return true;
+      if (++checked > 60) break;
+    }
+    let checkedSpans = 0;
+    for (const s of root.querySelectorAll('span, div[dir="auto"]')) {
+      if (s.closest && s.closest('[role="listitem"]')) continue;
+      if (s.children.length > 0) continue;
+      const txt = cleanText(s.textContent || '');
+      if (txt && txt.length <= 60 && isReactionHeadingText(txt)) return true;
+      if (++checkedSpans > 150) break;
+    }
+    return false;
+  }
+
+  function isExcludedSurface(el) {
+    if (!el) return true;
+    const label = cleanText(el.getAttribute && el.getAttribute('aria-label') || '');
+    if (
+      /notificaci|notification|mensaje|message|chat|messenger|buscar|search|men[úu]|configuraci|ajustes|settings|calendario|calendar|evento|event/i.test(
+        label
+      )
+    ) {
+      return true;
+    }
+    const role = (el.getAttribute && el.getAttribute('role')) || '';
+    if (/^(menu|menubar|navigation|toolbar|tablist)$/i.test(role)) return true;
+    const txt = cleanText(el.innerText || el.textContent || '').slice(0, 1500);
+    if (
+      /\b(notificaciones|notificaci[oó]n|marcar como (no )?le[ií]d|no le[ií]d[ao]s?|ver todo|ver todos|ver todas|anteriores|mensajes|chats|solicitudes de amistad|buscar en facebook)\b/i.test(
+        txt
+      )
+    ) {
+      if (role === 'dialog' && hasStrongReactionMarker(el)) return false;
+      return true;
+    }
+    return false;
+  }
+
+  function dialogHasReactionHeading(dlg) {
+    const label = cleanText(dlg.getAttribute('aria-label') || '');
+    if (REACTION_SUMMARY_LABEL_ROOT.test(label) || REACTION_COUNT_WORD.test(label)) return true;
+    if (/^(ver qui[eé]n reaccion[oó]|qui[eé]n reaccion[oó]|who reacted)/i.test(label)) return true;
+    if (
+      /reacci[oó]n|reaction|reaccionaron|reacted/i.test(label) &&
+      !/notificaci|notification|comentario|comment/i.test(label)
+    ) {
+      return true;
+    }
+
+    let checked = 0;
+    for (const h of dlg.querySelectorAll('[role="heading"], h1, h2, h3, h4')) {
+      const txt = cleanText(h.innerText || h.textContent || '');
+      if (!txt || txt.length > 120) continue;
+      if (isReactionHeadingLike(txt)) return true;
+      if (++checked > 120) break;
+    }
+
+    let spanChecked = 0;
+    for (const h of dlg.querySelectorAll('span, strong, div[dir="auto"]')) {
+      if (h.closest && h.closest('[role="listitem"]')) continue;
+      const txt = cleanText(h.innerText || h.textContent || '');
+      if (!txt || txt.length > 80) continue;
+      if (isReactionHeadingText(txt)) return true;
+      if (++spanChecked > 300) break;
+    }
+    return false;
+  }
+
+  function hasCommentInput(root) {
+    if (!root || !root.querySelector) return false;
+    return !!root.querySelector(
+      '[contenteditable="true"], textarea, [aria-label*="Escribe un comentario" i], [aria-label*="Write a comment" i], [aria-label*="Añadir un comentario" i], [aria-label*="Add a comment" i]'
+    );
+  }
+
+  function hasReplyButton(root) {
+    if (!root || !root.querySelectorAll) return false;
+    return Array.from(root.querySelectorAll('[role="button"], button')).some(isReplyButton);
+  }
+
+  function hasReactionRowIndicators(root) {
+    if (!root || !root.querySelectorAll) return false;
+    let count = 0;
+    for (const row of root.querySelectorAll('[role="listitem"]')) {
+      const labels = Array.from(row.querySelectorAll('[aria-label], img[alt], [title]'))
+        .map((el) => `${el.getAttribute('aria-label') || ''} ${el.getAttribute('alt') || ''} ${el.getAttribute('title') || ''}`)
+        .join(' ');
+      if (matchReactionType(labels) || /reacci[oó]n|reaction/i.test(labels)) count += 1;
+    }
+    return count > 0;
+  }
+
+  function countProfileLinks(root) {
+    if (!root || !root.querySelectorAll) return 0;
+    let count = 0;
+    for (const a of root.querySelectorAll('a[href], [role="link"][href]')) {
+      const url = a.href || a.getAttribute('href') || '';
+      if (url && isFacebookProfileUrl(url)) count += 1;
+    }
+    return count;
+  }
+
+  function hasReactionHeadingTextOnly(root) {
+    if (!root || !root.querySelectorAll) return false;
+    let checked = 0;
+    for (const h of root.querySelectorAll('[role="heading"], h1, h2, h3, h4, span, strong')) {
+      const txt = cleanText(h.innerText || h.textContent || '');
+      if (!txt || txt.length > 100) continue;
+      if (isReactionHeadingLike(txt)) return true;
+      if (++checked > 300) break;
+    }
+    return false;
+  }
+
+  function isReactionDialog(dlg) {
+    if (!dlg) return false;
+    if (!isVisible(dlg)) return false;
+    if (isExcludedSurface(dlg)) return false;
+    const label = cleanText(dlg.getAttribute('aria-label') || '');
+    const articles = dlg.querySelectorAll('[role="article"]').length;
+    const listitems = dlg.querySelectorAll('[role="listitem"]').length;
+    const profileLinks = countProfileLinks(dlg);
+
+    if (dialogHasReactionHeading(dlg)) {
+      if (hasCommentInput(dlg) && articles > 0) return false;
+      if (articles > 2 && listitems === 0) return false;
+      if (hasReplyButton(dlg)) return false;
+      return true;
+    }
+    if (/comentario|comment/i.test(label) && !/reacci[oó]n|reaccion|reaction/i.test(label)) return false;
+    if (hasCommentInput(dlg)) return false;
+    if (hasReplyButton(dlg)) return false;
+    if (hasReactionRowIndicators(dlg)) return true;
+    if (profileLinks > 0 && articles === 0 && (listitems > 0 || hasReactionHeadingTextOnly(dlg))) {
+      return true;
+    }
+    return false;
+  }
+
+  function getReactionRoots() {
+    const roots = new Set();
+
+    document.querySelectorAll('[role="dialog"]').forEach((dlg) => {
+      if (isReactionDialog(dlg)) roots.add(dlg);
+    });
+
+    document.querySelectorAll('[aria-label]').forEach((el) => {
+      const al = cleanText(el.getAttribute('aria-label') || '');
+      if (!REACTION_SUMMARY_LABEL_ROOT.test(al) && !REACTION_COUNT_WORD.test(al)) return;
+      if (!isVisible(el)) return;
+      if (isExcludedSurface(el)) return;
+      if (el.closest('[role="article"]')) return;
+      if (el.matches('body, main, [role="feed"], [role="main"], [role="banner"], header')) return;
+      if (countProfileLinks(el) < 1) return;
+      if (el.querySelectorAll('[role="article"]').length > 0) return;
+      if (el.querySelector('[contenteditable="true"]')) return;
+      if (hasCommentInput(el) || hasReplyButton(el)) return;
+      if (el.querySelectorAll('[role="listitem"]').length > 0) {
+        roots.add(el);
+        return;
+      }
+      const txt = cleanText(el.innerText || el.textContent || '');
+      if (txt.length > 600) return;
+      if (el.querySelectorAll('[role="button"], button').length > 12) return;
+      roots.add(el);
+    });
+
+    document.querySelectorAll('[data-testid="fbReactionsView"]').forEach((el) => {
+      if (isVisible(el) && !isExcludedSurface(el)) roots.add(el);
+    });
+
+    const arr = Array.from(roots);
+    return arr.filter((el) => !arr.some((other) => other !== el && other.contains(el)));
+  }
+
+  function hasReactionIconDescendant(el) {
+    if (!el || !el.querySelectorAll) return false;
+    let checked = 0;
+    for (const node of el.querySelectorAll('[aria-label], img[alt], [title], svg title')) {
+      const raw = `${node.getAttribute('aria-label') || ''} ${node.getAttribute('alt') || ''} ${
+        node.getAttribute('title') || ''
+      } ${node.textContent || ''}`;
+      if (matchReactionType(raw)) return true;
+      if (/reacci[oó]n|reaction/i.test(raw)) return true;
+      if (++checked > 30) break;
+    }
+    return false;
+  }
+
+  function getClickableTarget(el) {
+    if (!el) return null;
+    if (isButtonLike(el)) return el;
+    const closest =
+      el.closest && el.closest('[role="button"], button, [tabindex="0"], [role="link"]');
+    return closest || el;
+  }
+
+  function isInsideExcludedLabel(el) {
+    let node = el;
+    for (let depth = 0; depth < 8 && node && node !== document.body; depth++, node = node.parentElement) {
+      const label = cleanText((node.getAttribute && node.getAttribute('aria-label')) || '');
+      if (
+        label &&
+        /notificaci|notification|mensaje|message|chat|messenger|buscar|search|men[úu]|configuraci|ajustes|settings|calendario|calendar/i.test(
+          label
+        )
+      ) {
+        return true;
+      }
+      const role = (node.getAttribute && node.getAttribute('role')) || '';
+      if (/^(menu|menubar|navigation|toolbar|tablist)$/i.test(role)) return true;
+    }
+    return false;
+  }
+
+  function findReactionSummaryCandidates() {
+    const byTarget = new Map();
+    const scored = [];
+    const reactionAction =
+      /^(me gusta|like|me encanta|love|me importa|care|me divierte|haha|me asombra|wow|me entristece|sad|me enoja|angry)(\b|:|\s*\(|\s*\d)/i;
+    const countOnly = /^\d[\d.,\s]*(?:mil|millones?|k|m|b)?$/i;
+    const actionStart = /^(reaccionar|react|comentar|comment|compartir|share|enviar|send)\b/i;
+
+    const consider = (el, isLeafPass = false) => {
+      if (!el || !el.isConnected) return;
+      if (isInsideExcludedLabel(el)) return;
+      if (isExcludedSurface(el)) return;
+      if (el.closest && el.closest('[contenteditable="true"], textarea, script, style, svg')) return;
+      if (el.closest && el.closest('a[href]')) {
+        const anchor = el.closest('a[href]');
+        const href = anchor.getAttribute('href') || '';
+        if (!/(reaccion|reaction)/i.test(href)) return;
+      }
+      if (!isVisible(el)) return;
+
+      const target = getClickableTarget(el);
+      if (!target || !target.isConnected || isInsideExcludedLabel(target)) return;
+      if (target.querySelectorAll('[role="button"], button').length > 3) return;
+      if (target.querySelector && target.querySelector('[contenteditable="true"]')) return;
+
+      const aria = cleanText(el.getAttribute('aria-label') || '');
+      const title = cleanText(el.getAttribute('title') || '');
+      const targetAria = cleanText((target.getAttribute && target.getAttribute('aria-label')) || '');
+      const targetTitle = cleanText((target.getAttribute && target.getAttribute('title')) || '');
+      const text = cleanText(el.innerText || el.textContent || '');
+      if (text.length > 160) return;
+      const combined = `${aria} ${title} ${targetAria} ${targetTitle}`.trim();
+      if (!combined && !text) return;
+      if (actionStart.test(combined) || actionStart.test(text)) return;
+
+      const targetText = cleanText(target.innerText || target.textContent || '');
+      const searchable = `${combined} ${text.length <= 120 ? text : targetText.slice(0, 120)}`;
+      const strong = STRONG_REACTION_SUMMARY.test(searchable);
+      const countWord = REACTION_COUNT_WORD.test(searchable);
+      const icon = hasReactionIconDescendant(el) || hasReactionIconDescendant(target);
+      const numericOnly =
+        countOnly.test(text) ||
+        (el !== target && countOnly.test(targetText));
+      const clickableTarget =
+        isButtonLike(target) ||
+        target.tagName === 'BUTTON' ||
+        (target.getAttribute && target.getAttribute('role') === 'button');
+      const abbreviatedCount = /(?:mil|millon|k|m|b)$/i.test(text.trim());
+      const looksLikeCount =
+        numericOnly && (icon || (clickableTarget && abbreviatedCount));
+
+      if (!strong && !countWord && !looksLikeCount) return;
+      if (reactionAction.test(combined) && !strong && !countWord && !looksLikeCount) return;
+      if (reactionAction.test(text) && !strong && !countWord && !looksLikeCount) return;
+
+      let score = 0;
+      if (isButtonLike(target)) score += 4;
+      if (target.getAttribute && (target.getAttribute('role') === 'button' || target.tagName === 'BUTTON')) {
+        score += 3;
+      }
+      if (target.getAttribute && target.getAttribute('tabindex') === '0') score += 2;
+      if (strong && (STRONG_REACTION_SUMMARY.test(combined) || STRONG_REACTION_SUMMARY.test(targetAria))) {
+        score += 6;
+      } else if (strong) {
+        score += 3;
+      }
+      if (countWord) score += 4;
+      if (looksLikeCount) score += 2;
+      if (icon) score += 2;
+      if (/\d|ver|see|qui[eé]n|who|personas|people|todas|all|mil|k/i.test(combined)) score += 2;
+      if (/^(ver|see|todas|all)\b/i.test(text) || /^(ver|see)\b/i.test(combined)) score += 1;
+      if (target.closest && target.closest('[role="article"]')) score += 1;
+      if (isLeafPass && !isButtonLike(target) && target === el) score -= 3;
+
+      const existing = byTarget.get(target);
+      if (existing) {
+        if (score > existing.score) existing.score = score;
+        return;
+      }
+      const item = { el: target, score };
+      byTarget.set(target, item);
+      scored.push(item);
+    };
+
+    const semantic = document.querySelectorAll(
+      '[role="button"], [tabindex], button, [aria-label], [title], [role="link"], a[href], [data-testid]'
+    );
+    for (const el of semantic) consider(el, false);
+
+    const leaves = document.querySelectorAll('span, div');
+    let leafChecked = 0;
+    for (const el of leaves) {
+      if (el.children.length > 0) continue;
+      const txt = cleanText(el.textContent || '');
+      if (!txt || txt.length > 60) continue;
+      if (
+        !STRONG_REACTION_SUMMARY.test(txt) &&
+        !REACTION_COUNT_WORD.test(txt) &&
+        !countOnly.test(txt)
+      ) {
+        continue;
+      }
+      consider(el, true);
+      if (++leafChecked > 400) break;
+    }
+
+    scored.sort((a, b) => b.score - a.score);
+    return scored.slice(0, 8).map((item) => item.el);
+  }
+
+  function clickElement(el) {
+    if (!el) return false;
+    const target = isButtonLike(el) ? el : el.closest('[role="button"], button') || el;
+    try {
+      try {
+        target.scrollIntoView({ block: 'center', inline: 'center' });
+      } catch (_) {}
+      for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) {
+        try {
+          target.dispatchEvent(
+            new MouseEvent(type, { bubbles: true, cancelable: true, view: window, button: 0 })
+          );
+        } catch (_) {}
+      }
+      target.click();
+      return true;
+    } catch (_) {
+      try {
+        target.dispatchEvent(
+          new MouseEvent('click', { bubbles: true, cancelable: true, view: window, button: 0 })
+        );
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+  }
+
+  async function ensureReactionRoots() {
+    let roots = getReactionRoots();
+    if (roots.length > 0) {
+      diagnostic.reactionDialogOpen = true;
+      diagnostic.reactionRoots = roots.length;
+      return roots;
+    }
+
+    const candidates = findReactionSummaryCandidates();
+    diagnostic.reactionSummaryCandidates = candidates.length;
+    if (!candidates.length) return [];
+
+    diagnostic.reactionAttemptedOpen = true;
+    for (const candidate of candidates) {
+      const preVisibleDialogs = new Set(
+        Array.from(document.querySelectorAll('[role="dialog"]')).filter(isVisible)
+      );
+      clickElement(candidate);
+      let pendingDialog = null;
+
+      for (let i = 0; i < 16; i++) {
+        await sleep(250);
+        roots = getReactionRoots();
+        if (roots.length > 0) {
+          diagnostic.reactionDialogOpen = true;
+          diagnostic.reactionRoots = roots.length;
+          return roots;
+        }
+        const newVisibleDialogs = Array.from(
+          document.querySelectorAll('[role="dialog"]')
+        ).filter((d) => isVisible(d) && !preVisibleDialogs.has(d));
+        if (!pendingDialog) {
+          pendingDialog =
+            newVisibleDialogs.find(
+              (dlg) =>
+                !isExcludedSurface(dlg) &&
+                !hasCommentInput(dlg) &&
+                !hasReplyButton(dlg) &&
+                dlg.querySelectorAll('[role="article"]').length === 0
+            ) || null;
+        }
+        const newReactionDialog = newVisibleDialogs.find(
+          (dlg) =>
+            !isExcludedSurface(dlg) &&
+            (isReactionDialog(dlg) ||
+              (countProfileLinks(dlg) > 0 &&
+                dlg.querySelectorAll('[role="article"]').length === 0 &&
+                !hasCommentInput(dlg) &&
+                !hasReplyButton(dlg)))
+        );
+        if (newReactionDialog) {
+          diagnostic.reactionDialogOpen = true;
+          diagnostic.reactionRoots = 1;
+          return [newReactionDialog];
+        }
+      }
+      if (pendingDialog && pendingDialog.isConnected) {
+        diagnostic.reactionDialogOpen = true;
+        diagnostic.reactionRoots = 1;
+        return [pendingDialog];
+      }
+    }
+    return [];
+  }
+
+  function addReaction(name, url, reactionType) {
+    const cleaned = cleanPersonName(name);
+    if (!cleaned) return false;
+    if (isNoiseText(cleaned) || isMetadataText(cleaned)) return false;
+
+    const profileUrl = url ? String(url).slice(0, 500) : '';
+    const nameKey = cleaned.toLowerCase();
+    const key = profileUrl ? profileKey(profileUrl, cleaned) : `name:${nameKey}`;
+    if (seenReact.has(key)) return false;
+    if (!profileUrl && seenReactNames.has(nameKey)) return false;
+
+    seenReact.add(key);
+    seenReactNames.add(nameKey);
+    diagnostic.reactionCandidates += 1;
+    if (reactions.length < 5) addSampleLink(cleaned, profileUrl);
+
+    reactions.push({
+      author_name: cleaned.slice(0, 250),
+      profile_url: profileUrl || null,
+      reaction_type: reactionType || 'LIKE',
+    });
+    return true;
+  }
+
+  const seenReactionElemSignature = new WeakMap();
+
+  function elementSignature(el) {
+    return `${el.href || (el.getAttribute && el.getAttribute('href')) || ''}|${cleanText(
+      el.textContent || ''
+    )}`;
+  }
+
+  function collectReactionsFromRoot(root) {
+    if (!root) return;
+
+    for (const a of root.querySelectorAll('a[href], [role="link"][href]')) {
+      const url = a.href || a.getAttribute('href') || '';
+      if (!url || !isFacebookProfileUrl(url)) continue;
+      const sig = elementSignature(a);
+      if (seenReactionElemSignature.get(a) === sig) continue;
+      const name = chooseNameText(a);
+      if (!name) continue;
+      seenReactionElemSignature.set(a, sig);
+      addReaction(name, url, inferReactionFromRow(a));
+    }
+
+    // Algunos diálogos usan role="link" sin href (navegación SPA de Facebook).
+    for (const a of root.querySelectorAll('[role="link"]:not([href])')) {
+      if (a.closest('a[href]')) continue;
+      if (a.querySelector('a[href]')) continue;
+      const sig = elementSignature(a);
+      if (seenReactionElemSignature.get(a) === sig) continue;
+      const name = chooseNameText(a);
+      if (!name) continue;
+      seenReactionElemSignature.set(a, sig);
+      addReaction(name, '', inferReactionFromRow(a));
+    }
+
+    // Respaldo: filas de reacción que no envuelven el nombre en un <a>.
+    const rows = root.querySelectorAll(
+      '[role="listitem"], [role="list"] > div, [role="list"] > li'
+    );
+    for (const row of rows) {
+      const hasProfileLink = Array.from(
+        row.querySelectorAll('a[href], [role="link"][href]')
+      ).some((a) => {
+        return isFacebookProfileUrl(a.href || a.getAttribute('href') || '');
+      });
+      if (hasProfileLink) continue;
+      const sig = elementSignature(row);
+      if (seenReactionElemSignature.get(row) === sig) continue;
+      const name = chooseNameFromRow(row);
+      if (!name) continue;
+      seenReactionElemSignature.set(row, sig);
+      addReaction(name, '', inferReactionFromRow(row));
+    }
+  }
+
+  function dispatchWheel(el, deltaY) {
+    if (!el) return;
+    try {
+      el.dispatchEvent(
+        new WheelEvent('wheel', {
+          bubbles: true,
+          cancelable: true,
+          deltaY,
+          deltaMode: 0,
+          view: window,
+        })
+      );
+    } catch (_) {}
+  }
+
+  function findScrollable(root) {
+    if (!root) return null;
+    const candidates = [
+      root,
+      ...root.querySelectorAll('div, ul, ol, section, [role="feed"], [role="list"], [role="listbox"]'),
+    ];
+    let best = null;
+    let bestScore = -1;
+    const seen = new Set();
+    for (const el of candidates) {
+      if (!el || seen.has(el)) continue;
+      seen.add(el);
+      if (el === document.body || el === document.documentElement) continue;
+      if (!isVisible(el)) continue;
+      const clientHeight = el.clientHeight || 0;
+      if (clientHeight < 50) continue;
+      let overflowY = '';
+      let overflow = '';
+      try {
+        const style = getComputedStyle(el);
+        overflowY = style.overflowY || '';
+        overflow = style.overflow || '';
+      } catch (_) {
+        overflowY = '';
+        overflow = '';
+      }
+      if (!/(auto|scroll|overlay)/i.test(overflowY) && !/(auto|scroll|overlay)/i.test(overflow)) {
+        continue;
+      }
+      const scrollHeight = el.scrollHeight || 0;
+      const delta = scrollHeight - clientHeight;
+      let score = 0;
+      if (delta > 10) score += 1000000 + delta;
+      else if (scrollHeight >= clientHeight && el === root) score += 100 + scrollHeight;
+      else continue;
+      const area = (el.clientWidth || 0) * clientHeight;
+      score += Math.min(area / 1000, 500);
+      if (score > bestScore) {
+        bestScore = score;
+        best = el;
+      }
+    }
+    if (best) return best;
+
+    // Respaldo: contenedor visible con desbordamiento real aunque no declare overflow.
+    let fallback = null;
+    let fallbackDelta = 0;
+    for (const el of candidates) {
+      if (!el || el === document.body || !isVisible(el)) continue;
+      const delta = (el.scrollHeight || 0) - (el.clientHeight || 0);
+      if (delta > fallbackDelta) {
+        fallbackDelta = delta;
+        fallback = el;
+      }
+    }
+    return fallback;
+  }
+
+  function clickLoadMoreReactions(root) {
+    if (!root) return false;
+    const re =
+      /^(ver (m[áa]s|todas las|m[áa]s reacciones|reacciones|qui[eé]n reaccion[oó])|mostrar (m[áa]s|todas)|cargar (m[áa]s|reacciones)|m[áa]s reacciones|see (more|all)( reactions)?|load more|show more|more reactions|view more)$/i;
+    for (const btn of root.querySelectorAll('[role="button"], button, [role="link"], a')) {
+      if (!isVisible(btn)) continue;
+      if (isExcludedSurface(btn)) continue;
+      const txt = cleanText(btn.innerText || btn.textContent || '');
+      const al = cleanText(btn.getAttribute('aria-label') || '');
+      if (txt.length > 90) continue;
+      if (!re.test(txt) && !re.test(al)) continue;
+      if (clickElement(btn)) {
+        diagnostic.reactionLoadMoreClicks += 1;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  async function collectReactionsFromRoots(roots) {
+    const collectAll = () => {
+      for (const root of roots) collectReactionsFromRoot(root);
+    };
+
+    collectAll();
+
+    for (const root of roots) {
+      let sc = findScrollable(root);
+      if (!sc) {
+        dispatchWheel(root, Math.max(Math.floor((root.clientHeight || 400) * 0.8), 300));
+        await sleep(350);
+        collectAll();
+        if (clickLoadMoreReactions(root)) {
+          await sleep(700);
+          collectAll();
+        }
+        sc = findScrollable(root);
+        if (!sc) continue;
+      }
+
+      let idle = 0;
+      let stuck = 0;
+      let lastScrollHeight = sc.scrollHeight || 0;
+      const startedAt = Date.now();
+      const maxMs = 120000;
+      const maxSteps = 800;
+
+      for (let step = 0; step < maxSteps && Date.now() - startedAt < maxMs; step++) {
+        diagnostic.reactionScrollSteps += 1;
+        const beforeCount = reactions.length;
+        const beforeTop = sc.scrollTop || 0;
+        const viewport = sc.clientHeight || root.clientHeight || 500;
+        const amount = Math.max(Math.floor(viewport * 0.88), 240);
+        sc.scrollTop = beforeTop + amount;
+        dispatchWheel(sc, amount);
+        try {
+          sc.dispatchEvent(new Event('scroll', { bubbles: true }));
+        } catch (_) {}
+
+        await sleep(150);
+        collectAll();
+
+        const afterTop = sc.scrollTop || 0;
+        const currentHeight = sc.scrollHeight || 0;
+        const atBottom = afterTop + (sc.clientHeight || 0) >= currentHeight - 8;
+        if (atBottom) {
+          stuck = 0;
+          await sleep(520);
+          collectAll();
+          if (reactions.length === beforeCount && currentHeight === lastScrollHeight) {
+            if (clickLoadMoreReactions(root)) {
+              await sleep(700);
+              collectAll();
+              idle = 0;
+              lastScrollHeight = sc.scrollHeight || 0;
+              continue;
+            }
+            idle += 1;
+            if (idle >= 4) break;
+          } else {
+            idle = 0;
+          }
+        } else {
+          idle = 0;
+          const moved = afterTop > beforeTop + 1;
+          if (!moved && reactions.length === beforeCount && currentHeight === lastScrollHeight) {
+            stuck += 1;
+            if (stuck >= 3) break;
+          } else {
+            stuck = 0;
+          }
+        }
+        lastScrollHeight = currentHeight;
+      }
+    }
+
+    collectAll();
+  }
+
+  function collectReactionSummaryFallback() {
+    if (reactions.length > 0) return;
+    const candidates = new Set();
+
+    document.querySelectorAll('div, span').forEach((el) => {
+      if (!isVisible(el)) return;
+      if (isExcludedSurface(el)) return;
+      const text = cleanText(el.textContent || '');
+      if (!text || text.length > 260) return;
+      if (!/(les gusta esto|like this|reaccion[oó]|reacted|reaccionaron)/i.test(text)) return;
+      if (!/(reacci[oó]n|reaction|reaccion|les gusta|like)/i.test(text)) return;
+      if (el.querySelectorAll('a[href]').length === 0) return;
+      if (!Array.from(el.querySelectorAll('a[href]')).some((a) => isFacebookProfileUrl(a.href || ''))) return;
+      candidates.add(el);
+    });
+
+    const sorted = Array.from(candidates).sort(
+      (a, b) => (a.textContent || '').length - (b.textContent || '').length
+    );
+    for (const el of sorted.slice(0, 20)) {
+      collectReactionsFromRoot(el);
+      if (reactions.length > 0) break;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Lectura de comentarios de Facebook
+  // ---------------------------------------------------------------------------
+
+  function authorFromLabel(label) {
+    const txt = cleanText(
+      String(label || '')
+        .replace(/^(comentario|comment|respuesta|reply)\s*(de|by|from)?\s*:?\s*/i, '')
+        .replace(/\s*[·•].*$/, '')
+        .replace(
+          /\s+(hace\s+)?\d+\s*(seg|segundo|segundos|s|min|minuto|minutos|h|hr|hrs|hora|horas|d|día|días|sem|semana|semanas|mes|meses|año|años|m|w|y|day|days|hour|hours|week|weeks|month|months|year|years|minute|minutes|second|seconds)\b.*$/i,
+          ''
+        )
+    );
+    if (isNoiseText(txt)) return null;
+    return { name: txt.slice(0, 250), url: '' };
+  }
+
+  function pickAuthorLink(container) {
+    for (const a of container.querySelectorAll('a[href]')) {
+      const txt = cleanText(a.innerText || a.textContent || '');
+      const url = a.href || '';
+      addSampleLink(txt, url);
+      if (isNoiseText(txt)) continue;
+      if (!isFacebookProfileUrl(url)) continue;
+      return { name: txt.slice(0, 250), url: url.slice(0, 500) };
+    }
+
+    for (const el of container.querySelectorAll('[role="link"]')) {
+      if (el.tagName === 'A') continue;
+      const txt = cleanText(el.innerText || el.textContent || '');
+      if (isNoiseText(txt)) continue;
+      return { name: txt.slice(0, 250), url: '' };
+    }
+    return null;
+  }
+
+  function hasProfileLink(root) {
+    for (const a of root.querySelectorAll('a[href]')) {
+      const txt = cleanText(a.innerText || a.textContent || '');
+      if (isNoiseText(txt)) continue;
+      if (isFacebookProfileUrl(a.href || '')) return true;
+    }
+    return false;
+  }
+
+  function buildCommentRoots() {
+    const roots = new Set();
+    const commentLabel = (label) => /^(comentario|comment|respuesta|reply)\b/i.test(label || '');
+
+    document.querySelectorAll('[role="article"]').forEach((art) => {
+      const label = art.getAttribute('aria-label') || '';
+      if (commentLabel(label)) {
+        roots.add(art);
+        return;
+      }
+      const hasReply = Array.from(art.querySelectorAll('[role="button"], button')).some(
+        isReplyButton
+      );
+      if (hasReply) roots.add(art);
+    });
+
+    document.querySelectorAll('[aria-label]').forEach((el) => {
+      const label = el.getAttribute('aria-label') || '';
+      if (!commentLabel(label)) return;
+      if (el.closest('[role="article"]')) return;
+      roots.add(el);
+    });
+
+    // Respaldo para Reels / paneles de comentarios sin role="article":
+    // se parte del botón "Responder" y se sube hasta el contenedor del comentario.
+    for (const btn of document.querySelectorAll('[role="button"], button')) {
+      if (!isReplyButton(btn)) continue;
+      let insideKnown = false;
+      for (const r of roots) {
+        if (r.contains(btn)) {
+          insideKnown = true;
+          break;
+        }
+      }
+      if (insideKnown) continue;
+
+      let node = btn.parentElement;
+      let best = null;
+      for (
+        let depth = 0;
+        depth < 10 && node && node !== document.body && node !== document.documentElement;
+        depth++
+      ) {
+        const replyCount = Array.from(
+          node.querySelectorAll('[role="button"], button')
+        ).filter(isReplyButton).length;
+        if (replyCount > 1) break;
+        const txtLen = (node.innerText || node.textContent || '').trim().length;
+        if (txtLen > 1500) break;
+        if (hasProfileLink(node) && txtLen > 0) best = node;
+        node = node.parentElement;
+      }
+      if (best) roots.add(best);
+    }
+
+    return Array.from(roots);
+  }
+
+  function extractCommentText(root, author) {
+    const textEls = Array.from(
+      root.querySelectorAll('div[dir="auto"], span[dir="auto"]')
+    ).filter((el) => {
+      const parent = el.parentElement;
+      return !(parent && parent.closest('div[dir="auto"], span[dir="auto"]'));
+    });
+
+    const parts = [];
+    for (const el of textEls) {
+      const txt = cleanText(el.innerText || el.textContent || '');
+      if (!txt) continue;
+      if (txt === author.name) continue;
+      if (isNoiseCommentText(txt)) continue;
+      const link = el.closest('a[href]');
+      if (link && isFacebookProfileUrl(link.href || '')) {
+        const linkTxt = cleanText(link.innerText || link.textContent || '');
+        if (linkTxt === txt) continue;
+      }
+      parts.push(txt);
+    }
+
+    let commentText = cleanText(parts.join(' '));
+    if (commentText) return commentText.slice(0, 4000);
+
+    // Respaldo: nodos de texto hoja fuera de botones y enlaces de perfil.
+    try {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      const chunks = [];
+      let node;
+      while ((node = walker.nextNode())) {
+        const parent = node.parentElement;
+        if (!parent) continue;
+        if (parent.closest('button, [role="button"], a[href], script, style, svg')) continue;
+        const txt = cleanText(node.textContent || '');
+        if (!txt || txt === author.name) continue;
+        if (isNoiseCommentText(txt)) continue;
+        chunks.push(txt);
+      }
+      commentText = cleanText(chunks.join(' '));
+    } catch (_) {
+      commentText = '';
+    }
+    return commentText.slice(0, 4000);
+  }
+
+  function collectComments() {
+    let blocks = 0;
+    let withAuthor = 0;
+    const roots = buildCommentRoots();
+
+    for (const root of roots) {
+      if (!isVisible(root)) continue;
+      const label = root.getAttribute('aria-label') || '';
+      const commentLabel = /^(comentario|comment|respuesta|reply)\b/i.test(label);
+      const hasReply = Array.from(root.querySelectorAll('[role="button"], button')).some(
+        isReplyButton
+      );
+      if (!commentLabel && !hasReply) continue;
+
+      blocks += 1;
+      let author = pickAuthorLink(root);
+      if (!author && commentLabel) author = authorFromLabel(label);
+      if (!author) continue;
+      withAuthor += 1;
+
+      const text = extractCommentText(root, author);
+      if (!text) continue;
+
+      const key = `${author.name.toLowerCase()}|${text.slice(0, 160)}`;
+      if (seenComm.has(key)) continue;
+      seenComm.add(key);
+      comments.push({
+        author_name: author.name,
+        profile_url: author.url,
+        comment_text: text,
+      });
+    }
+
+    return { blocks, withAuthor };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Lectura de comentarios de TikTok
+  // ---------------------------------------------------------------------------
+
+  async function collectTikTokComments() {
+    await sleep(500);
+
+    const itemSelectors = [
+      '[data-e2e="comment-item"]',
+      '[data-e2e="comment-item"] [data-e2e="comment-item"]',
+      '[class*="comment-item"]',
+      '[class*="CommentItem"]',
+    ];
+
+    let items = [];
+    for (const sel of itemSelectors) {
+      const found = Array.from(document.querySelectorAll(sel));
+      if (found.length > 0) {
+        items = found;
+        break;
+      }
+    }
+
+    let blocks = 0;
+
+    for (const item of items) {
+      if (!isVisible(item)) continue;
+      blocks += 1;
+
+      let authorName = '';
+      let profileUrl = '';
+
+      const usernameSelectors = [
+        '[data-e2e="comment-username-1"]',
+        '[data-e2e="comment-username-2"]',
+        '[data-e2e^="comment-username"]',
+      ];
+      for (const sel of usernameSelectors) {
+        const el = item.querySelector(sel);
+        if (!el) continue;
+        const name = cleanText(el.innerText || el.textContent || '');
+        if (!name || isNoiseText(name)) continue;
+        authorName = name;
+        const parentLink = el.closest('a[href]');
+        if (parentLink) profileUrl = parentLink.href || '';
+        break;
+      }
+
+      if (!profileUrl) {
+        const profileLinks = Array.from(item.querySelectorAll('a[href*="/@"]'));
+        const matching = profileLinks.find(
+          (a) => cleanText(a.innerText || a.textContent || '').toLowerCase() === authorName.toLowerCase()
+        );
+        const chosen = matching || profileLinks[0];
+        if (chosen) profileUrl = chosen.href || '';
+      }
+
+      if (!authorName) {
+        for (const a of item.querySelectorAll('a[href*="/@"]')) {
+          const name = cleanText(a.innerText || a.textContent || '');
+          if (!name || isNoiseText(name)) continue;
+          authorName = name;
+          profileUrl = a.href || '';
+          break;
+        }
+      }
+
+      if (!authorName) continue;
+
+      let commentText = '';
+      const textSelectors = [
+        '[data-e2e="comment-level-1"]',
+        '[data-e2e="comment-text"]',
+        '[class*="comment-text"]',
+        '[class*="CommentText"]',
+      ];
+      for (const sel of textSelectors) {
+        for (const el of item.querySelectorAll(sel)) {
+          const txt = cleanText(el.innerText || el.textContent || '');
+          if (!txt || txt === authorName) continue;
+          if (isNoiseCommentText(txt)) continue;
+          commentText = txt;
+          break;
+        }
+        if (commentText) break;
+      }
+
+      if (!commentText) {
+        const parts = [];
+        const textEls = Array.from(item.querySelectorAll('[dir="auto"]')).filter((el) => {
+          const parent = el.parentElement;
+          return !(parent && parent.closest('[dir="auto"]'));
+        });
+        for (const el of textEls) {
+          const txt = cleanText(el.innerText || el.textContent || '');
+          if (!txt || txt === authorName) continue;
+          if (isNoiseCommentText(txt)) continue;
+          if (el.closest('button, [role="button"], a[href]')) continue;
+          parts.push(txt);
+        }
+        commentText = cleanText(parts.join(' '));
+      }
+
+      if (!commentText) continue;
+
+      const safeName = cleanText(authorName).slice(0, 250);
+      const safeText = commentText.slice(0, 4000);
+      const key = `${safeName.toLowerCase()}|${safeText.slice(0, 160)}`;
+      if (seenComm.has(key)) continue;
+      seenComm.add(key);
+      comments.push({
+        author_name: safeName,
+        profile_url: (profileUrl || '').slice(0, 500),
+        comment_text: safeText,
+      });
+    }
+
+    diagnostic.commentBlocks = blocks;
+    diagnostic.commentBlocksWithAuthor = comments.length;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Flujo principal
+  // ---------------------------------------------------------------------------
 
   let result;
   try {
-    // Facebook solo expone los NOMBRES de quienes reaccionaron dentro del diálogo;
-    // la barra lateral únicamente muestra conteos. Si el diálogo no está abierto,
-    // se intenta abrir haciendo clic en el resumen de reacciones (nunca en "Me gusta").
-    // Además, busca contenedores de reacciones específicos de reels.
-    async function openReactionDialogIfNeeded() {
-      const dialogHasReactions = (dlg) =>
-        /reacci[oó]n|reaction/i.test(
-          `${dlg.getAttribute('aria-label') || ''} ${dlg.innerText || ''}`
-        );
-
-      const openDialogs = Array.from(document.querySelectorAll('[role="dialog"]'));
-      if (openDialogs.some(dialogHasReactions)) return true;
-
-      const likeOnly =
-        /^(me gusta|like|me encanta|love|me importa|care|me divierte|haha|me asombra|wow|me entristece|sad|me enoja|angry|responder|reply|compartir|share|comentar|comment|enviar|send)$/i;
-      const isVisible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
-
-      let best = null;
-      let bestScore = 0;
-
-      // Estrategia 1: Buscar botones de reacción por cuenta de usuarios (muy común en reels)
-      for (const el of document.querySelectorAll('[aria-label]')) {
-        const al = (el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
-        if (!/reacci[oó]n|reaction/i.test(al)) continue;
-        if (likeOnly.test(al) || !isVisible(el) || el.closest('a')) continue;
-        let s = 4;
-        if (el.getAttribute('role') === 'button') s += 3;
-        if (el.getAttribute('tabindex') === '0') s += 1;
-        if (/\d|ver|see|qui[eé]n|who|personas|people/i.test(al)) s += 2;
-        if (s > bestScore) {
-          best = el;
-          bestScore = s;
-        }
-      }
-
-      // Estrategia 2: Buscar botones de reacción con íconos o texto de reacciones
-      // Esto funciona tanto para posts normales como para reels
-      if (!best) {
-        for (const btn of document.querySelectorAll('[role="button"], button, div[role="button"]')) {
-          const label = (btn.getAttribute('aria-label') || btn.getAttribute('title') || btn.textContent || '').trim().toLowerCase();
-          if (!/reacci[oó]n|reaction|like/i.test(label)) continue;
-          if (likeOnly.test(label)) continue;
-          if (!isVisible(btn)) continue;
-          // Priorizar botones que tengan iconos de reacción
-          if (btn.querySelector('svg') || btn.querySelector('svg')) {
-            best = btn;
-            break;
-          }
-        }
-      }
-
-      // Estrategia 3: Para posts/reels normales - buscar contenedores que muestren reacciones sin abrir diálogo
-      // En Reels, las reacciones pueden estar visibles directamente en el DOM sin necesidad de abrir el modal
-      if (!best && !isTikTok) {
-        // Buscar todos los posibles contenedores de reacciones
-        const possibleContainers = [
-          '[role="feed"]',
-          '[data-testid="fbReactionsView"]',
-          '[class*="reaction"]',
-          '[class*="Reactions"]',
-          'header[role="banner"]',
-          'section',
-          'div[role="list"]',
-        ];
-
-        for (const sel of possibleContainers) {
-          const container = document.querySelector(sel);
-          if (!container) continue;
-
-          // Buscar enlaces de perfiles (no posts) dentro del contenedor
-          const potentialLinks = container.querySelectorAll('a[href*="facebook.com/"]');
-          for (const a of potentialLinks) {
-            const name = (a.innerText || a.textContent || '').replace(/\s+/g, ' ').trim();
-            const url = a.href || '';
-            if (!name || name.length < 2 || name.length > 60) continue;
-            if (likeOnly.test(name)) continue;
-            if (!url || isPostLink(url)) continue;
-
-            const row = a.closest('div[role="listitem"], div, li') || a.parentElement;
-            if (row) {
-              // Buscar icono de reacción en el contenedor
-              const img = row.querySelector('img[alt], [aria-label], img, svg');
-              if (img) {
-                // Encontramos un nombre de reaccionante en la vista - las reacciones están visibles
-                return true;
-              }
-            }
-          }
-        }
-
-        // Fallback: buscar en contenedores con múltiples enlaces de perfil
-        const avatarAndNameSelectors = [
-          '[role="listitem"] a[href*="facebook.com/"]',
-          'div[role="listitem"] a[href*="facebook.com/"]',
-          '.rx4zh9c a[href*="facebook.com/"]',
-          '.rq3m a[href*="facebook.com/"]',
-          '[data-testid="fbReactionsView"] a[href*="facebook.com/"]',
-        ];
-
-        for (const sel of avatarAndNameSelectors) {
-          const links = document.querySelectorAll(sel);
-          for (const a of links) {
-            const name = (a.innerText || a.textContent || '').replace(/\s+/g, ' ').trim();
-            const url = a.href || '';
-            if (!name || name.length < 2 || name.length > 60) continue;
-            if (likeOnly.test(name)) continue;
-            if (!url || isPostLink(url)) continue;
-
-            const parent = a.closest('div');
-            if (parent) {
-              const hasReactionIcon = parent.querySelector('svg[aria-label*="reacci"], [aria-label*="reacci"], [class*="reaction"], [class*="like"], img, .rx4zh9c, .rq3m, .rq3m jq4m');
-              if (hasReactionIcon) {
-                return true;
-              }
-            }
-          }
-        }
-      }
-
-      if (!best) return false;
-
-      const before = openDialogs.length;
+    if (platform === 'FACEBOOK') {
       try {
-        best.click();
-      } catch (_) {
-        try {
-          best.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
-        } catch (_) {}
-      }
-
-      for (let i = 0; i < 8; i++) {
-        await sleep(400);
-        const dialogsNow = Array.from(document.querySelectorAll('[role="dialog"]'));
-        if (dialogsNow.length > before || dialogsNow.some(dialogHasReactions)) return true;
-      }
-      return false;
-    }
-
-    if (!isTikTok) {
-      // 1. Si hay un modal abierto (dialog de reacciones en Facebook), hacer auto-scroll breve para cargar la lista
-      const dialogs = Array.from(document.querySelectorAll('[role="dialog"]'));
-      for (const dlg of dialogs) {
-        const scrollable = Array.from(dlg.querySelectorAll('div')).find(
-          (el) => el.scrollHeight > el.clientHeight + 40 && getComputedStyle(el).overflowY !== 'hidden'
-        );
-        if (scrollable) {
-          for (let i = 0; i < 8; i++) {
-            scrollable.scrollTop = scrollable.scrollHeight;
-            await sleep(320);
-          }
+        const roots = await ensureReactionRoots();
+        if (roots.length > 0) {
+          await collectReactionsFromRoots(roots);
         }
-      }
-
-      // El listado de reacciones puede vivir en un diálogo o en un panel lateral,
-      // así que además de los dialogs se revisan los contenedores rotulados como reacciones.
-      const reactionScopes = new Set(dialogs);
-      document
-        .querySelectorAll(
-          '[aria-label*="eacciones"], [aria-label*="eactions"], [aria-label*="reactions"], [aria-label*="Reactions"]'
-        )
-        .forEach((el) => {
-          if (!el.closest('[role="article"]')) reactionScopes.add(el);
-        });
-      diagnostic.dialogs = dialogs.length;
-
-      // ESTRATEGIA PRINCIPAL PARA REELS: Buscar reacciones visibles en el DOM primero
-      // En Reels, las reacciones están visibles directamente en sidebar o scroll horizontal
-      // SIN necesidad de abrir el diálogo - esto debe ejecutarse ANTES de intentar abrir el diálogo
-      if (isFacebookReel && reactions.length === 0) {
-        // Estrategia 1: Buscar en sidebar específico de Reels (reactors bar)
-        const reelSidebarSelectors = [
-          '[data-testid="fbReactionsView"]',
-          '.rx4zh9c', // Clase común en Reels
-          '.rq3m',    // Otra clase común
-          '[role="feed"]',
-          'header[role="banner"]',
-        ];
-
-        for (const sel of reelSidebarSelectors) {
-          const container = document.querySelector(sel);
-          if (!container) continue;
-
-          const potentialLinks = container.querySelectorAll('a[href*="facebook.com/"]');
-          for (const a of potentialLinks) {
-            const name = (a.innerText || a.textContent || '').replace(/\s+/g, ' ').trim();
-            const url = a.href || '';
-            if (!name || name.length < 2 || name.length > 80) continue;
-            if (/^(me gusta|me encanta|responder|compartir|agregar|seguir|cerrar|todos|like|love|care|haha|wow|sad|angry|comment|share)$/i.test(name)) continue;
-            if (!url) continue;
-
-            const rType = 'LIKE';
-            const key = `${name.toLowerCase()}|${url}`;
-            if (!seenReact.has(key)) {
-              seenReact.add(key);
-              reactions.push({ author_name: name, profile_url: url, reaction_type: rType });
-            }
-          }
-          if (reactions.length > 0) break;
-        }
-
-        // Estrategia 2: Hacer scroll horizontal en contenedores de reacciones
         if (reactions.length === 0) {
-          const scrollables = document.querySelectorAll('[role="feed"], [class*="scrollable"], [class*="horizontal"], .rx4zh9c, .rq3m');
-          for (const sc of scrollables) {
-            for (let i = 0; i < 5; i++) {
-              try {
-                sc.scrollLeft = sc.scrollLeft + (sc.scrollWidth || 0) / 4;
-              } catch (_) {}
-              await sleep(200);
-
-              const afterScroll = sc.querySelectorAll('a[href*="facebook.com/"]');
-              for (const a of afterScroll) {
-                const name = (a.innerText || a.textContent || '').replace(/\s+/g, ' ').trim();
-                const url = a.href || '';
-                if (!name || name.length < 2 || name.length > 80) continue;
-                if (/^(me gusta|me encanta|responder|compartir|agregar|seguir|cerrar|todos|like|love|care|haha|wow|sad|angry)$/i.test(name)) continue;
-                if (!url) continue;
-
-                const key = `${name.toLowerCase()}|${url}`;
-                if (!seenReact.has(key)) {
-                  seenReact.add(key);
-                  reactions.push({ author_name: name, profile_url: url, reaction_type: 'LIKE' });
-                }
-              }
-              if (reactions.length > 0) break;
-            }
-            if (reactions.length > 0) break;
-          }
+          collectReactionSummaryFallback();
         }
-
-        // Estrategia 3: Búsqueda global en toda la página de enlaces de perfil (fallback Reels)
-        if (reactions.length === 0) {
-          // Buscar enlaces de perfiles, excluyendo solo enlaces directos a publicaciones
-          const allProfileLinks = document.querySelectorAll(
-            'a[href*="facebook.com/"]'
-          );
-
-          for (const a of allProfileLinks) {
-            const name = (a.innerText || a.textContent || '').replace(/\s+/g, ' ').trim();
-            const url = a.href || '';
-            if (!name || name.length < 2 || name.length > 80) continue;
-            if (/^(me gusta|me encanta|responder|compartir|agregar|seguir|cerrar|todos|like|love|care|haha|wow|sad|angry|comment|share)$/i.test(name)) continue;
-            if (!url) continue;
-
-            // Verificar que no sea un enlace a publicación (no un perfil)
-            // Un enlace a publicación tiene el path que apunta al post/reel original
-            const urlPath = new URL(url, location.origin).pathname.replace(/\/+$/, '');
-            const isPostUrl = /^\/(photo|posts|videos|watch|photo\.php|permalink\.php|share|story)/i.test(urlPath) ||
-              /^\/(posts|videos|photo)\/\d+/i.test(urlPath);
-            if (isPostUrl && !a.closest('.rx4zh9c, .rq3m')) continue;
-
-            // Para Reels, ser menos restrictivo con el filtro de iconos
-            const isReelLink = a.closest('.rx4zh9c, .rq3m, [role="feed"], [data-testid="fbReactionsView"]') !== null;
-
-            const parent = a.closest('div');
-            if (parent) {
-              const hasIndicator = parent.querySelector('svg, [aria-label*="reacci"], [class*="reaction"], [class*="like"], img');
-              if (!hasIndicator && !isReelLink) continue;
-
-              const key = `${name.toLowerCase()}|${url}`;
-              if (!seenReact.has(key)) {
-                seenReact.add(key);
-                reactions.push({ author_name: name, profile_url: url, reaction_type: 'LIKE' });
-              }
-            }
-            if (reactions.length > 0) break;
-          }
-        }
-
-        // Estrategia 4: Buscar en span con emojis de reacción como indicador
-        if (reactions.length === 0) {
-          const spanWithEmoji = document.querySelectorAll('span');
-          for (const sp of spanWithEmoji) {
-            const text = sp.innerText || sp.textContent || '';
-            if (!/[❤️👍👎🎉😂😮😢😡🔥🥰|LIKE|LOVE|WOW|HAHA|SAD|ANGRY|CARE]/i.test(text)) continue;
-
-            const container = sp.closest('div, article, [role="listitem"]');
-            if (!container) continue;
-
-            const nameLink = container.querySelectorAll('a[href*="facebook.com/"]');
-            for (const nl of nameLink) {
-              const name = (nl.innerText || nl.textContent || '').replace(/\s+/g, ' ').trim();
-              const url = nl.href || '';
-              if (!name || name.length < 2 || name.length > 80) continue;
-              if (/^(me gusta|me encanta|responder|compartir|agregar|seguir|cerrar|todos|like|love|care|haha|wow|sad|angry)$/i.test(name)) continue;
-              if (!url) continue;
-
-              const key = `${name.toLowerCase()}|${url}`;
-              if (!seenReact.has(key)) {
-                seenReact.add(key);
-                reactions.push({ author_name: name, profile_url: url, reaction_type: 'LIKE' });
-                break;
-              }
-            }
-            if (reactions.length > 0) break;
-          }
-        }
+      } catch (err) {
+        console.warn('Error al extraer reacciones de Facebook:', err);
+        diagnostic.reactionError = String(err && err.message ? err.message : err);
       }
-
-      // Estrategia de respaldo: buscar enlaces de perfiles en toda la página
-      // Útil para reels donde el diálogo no funciona o cuando no se encontraron reacciones
-      if (reactions.length === 0) {
-        const allProfileLinks = document.querySelectorAll(
-          'a[href*="facebook.com/"]:not([href*="posts"]):not([href*="/photo"]):not([href*="permalink.php"]):not([href*="?comment_id"]):not([href*="/permalink"]):not([href*="/watch"]):not([href*="mc_imp"]):not([href*="timeline"]):not([href*="/group"])'
-        );
-
-        const avatarAndNameSelectors = [
-          '[role="listitem"] a[href*="facebook.com/"]',
-          'div[role="listitem"] a[href*="facebook.com/"]',
-          '.rx4zh9c a[href*="facebook.com/"]:not([href*="permalink"])',
-          '.rq3m a[href*="facebook.com/"]',
-          '[data-testid="fbReactionsView"] a[href*="facebook.com/"]',
-        ];
-
-        for (const sel of avatarAndNameSelectors) {
-          const links = document.querySelectorAll(sel);
-          for (const a of links) {
-            const name = (a.innerText || a.textContent || '').replace(/\s+/g, ' ').trim();
-            const url = a.href || '';
-            if (!name || name.length < 2 || name.length > 60) continue;
-            if (/^(me gusta|me encanta|responder|compartir|agregar|seguir|cerrar|todos|like|love|care|haha|wow|sad|angry)$/i.test(name)) continue;
-            if (!url || isPostLink(url)) continue;
-
-            const parent = a.closest('div');
-            if (parent) {
-              const hasReactionIcon = parent.querySelector('svg[aria-label*="reacci"], [aria-label*="reacci"], [class*="reaction"], [class*="like"], img, .rx4zh9c, .rq3m, .rq3m jq4m');
-              if (!hasReactionIcon) continue;
-
-              const key = `${name.toLowerCase()}|${url}`;
-              if (!seenReact.has(key)) {
-                seenReact.add(key);
-                reactions.push({ author_name: name, profile_url: url, reaction_type: 'LIKE' });
-                diagnostic.fallbackStrategy = `found-${reactions.length}`;
-              }
-            }
-          }
-          if (reactions.length > 0) break;
-        }
-
-        // Fallback adicional: buscar enlaces sin filtro de icono
-        if (reactions.length === 0) {
-          for (const a of allProfileLinks) {
-            const name = (a.innerText || a.textContent || '').replace(/\s+/g, ' ').trim();
-            const url = a.href || '';
-            if (!name || name.length < 2 || name.length > 60) continue;
-            if (/^(me gusta|me encanta|responder|compartir|agregar|seguir|cerrar|todos|like|love|care|haha|wow|sad|angry)$/i.test(name)) continue;
-            if (!url || isPostLink(url)) continue;
-
-            const key = `${name.toLowerCase()}|${url}`;
-            if (!seenReact.has(key)) {
-              seenReact.add(key);
-              reactions.push({ author_name: name, profile_url: url, reaction_type: 'LIKE' });
-              diagnostic.fallbackStrategy = `found-${reactions.length}`;
-              break;
-            }
-          }
-        }
-      }
-
-      // INTENTAR ABRIR EL DIÁLOGO DE REACCIONES
-      // Esto puede fallar en Reels, pero es importante intentarlo como fallback
-      // Solo se intenta si no se encontraron reacciones todavía (o no es Reels)
-      try {
-        if (reactions.length === 0) {
-          diagnostic.reactionDialogOpen = await openReactionDialogIfNeeded();
-        } else {
-          diagnostic.reactionDialogOpen = false;
-        }
-      } catch (e) {
-        console.warn('Error al intentar abrir diálogo de reacciones:', e);
-        diagnostic.reactionDialogOpen = false;
-      }
-
-      // Siempre establecer reactionLinks con el total de reacciones detectadas
       diagnostic.reactionLinks = reactions.length;
 
-      // Cuando el diálogo de reacciones está abierto, buscar reacciones dentro del mismo
-      // Los diálogos muestran los nombres de quienes reaccionaron con enlaces a sus perfiles
-      if (diagnostic.reactionDialogOpen && reactions.length === 0) {
-        for (const scope of reactionScopes) {
-          const links = scope.querySelectorAll('a[href*="facebook.com/"]:not([href*="posts"]):not([href*="/photo"]):not([href*="/watch"]):not([href*="?comment_id"]):not([href*="permalink"])');
-          for (const a of links) {
-            const name = (a.innerText || '').replace(/\s+/g, ' ').trim();
-            const url = a.href || '';
-            if (!name || name.length < 2 || name.length > 90) continue;
-            if (/^(me gusta|me encanta|responder|compartir|agregar|seguir|cerrar|todos)$/i.test(name)) continue;
-
-            const row = a.closest('div[role="listitem"], div') || a.parentElement;
-            const img = row ? row.querySelector('img[alt], [aria-label]') : null;
-            const rType = inferReactionType(img ? (img.getAttribute('aria-label') || img.getAttribute('alt') || '') : '');
-            const key = `${name.toLowerCase()}|${url}`;
-            if (!seenReact.has(key)) {
-              seenReact.add(key);
-              reactions.push({ author_name: name, profile_url: url, reaction_type: rType });
-            }
-          }
-        }
-      } else if (!isFacebookReel) {
-        // Para posts normales (no Reels), intentar extraer reacciones de cualquier scope visible
-        for (const scope of reactionScopes) {
-          const links = scope.querySelectorAll('a[href*="facebook.com/"], a[href^="/"]');
-          for (const a of links) {
-            const name = (a.innerText || '').replace(/\s+/g, ' ').trim();
-            const url = a.href || '';
-            if (!name || name.length < 2 || name.length > 90) continue;
-            if (/^(me gusta|me encanta|responder|compartir|agregar|seguir|cerrar|todos)$/i.test(name)) continue;
-            if (/\/posts\/|\/photo|\/videos\/|\/watch|comment_id=|permalink\.php/i.test(url)) continue;
-
-            const row = a.closest('div[role="listitem"], div') || a.parentElement;
-            const img = row ? row.querySelector('img[alt], [aria-label]') : null;
-            const rType = inferReactionType(img ? (img.getAttribute('aria-label') || img.getAttribute('alt') || '') : '');
-            const key = `${name.toLowerCase()}|${url}`;
-            if (!seenReact.has(key)) {
-              seenReact.add(key);
-              reactions.push({ author_name: name, profile_url: url, reaction_type: rType });
-            }
-          }
-        }
+      try {
+        const stats = collectComments();
+        diagnostic.commentBlocks = stats.blocks;
+        diagnostic.commentBlocksWithAuthor = stats.withAuthor;
+      } catch (err) {
+        console.warn('Error al extraer comentarios de Facebook:', err);
+        diagnostic.commentError = String(err && err.message ? err.message : err);
       }
-
-      // Actualizar diagnostic con el total de reacciones detectadas
+    } else if (platform === 'TIKTOK') {
+      try {
+        await collectTikTokComments();
+      } catch (err) {
+        console.warn('Error al extraer comentarios de TikTok:', err);
+        diagnostic.commentError = String(err && err.message ? err.message : err);
+      }
+      // TikTok no expone en el DOM los nombres de quienes reaccionaron.
       diagnostic.reactionLinks = reactions.length;
-
-      // 2. Extraer comentarios visibles en el DOM del post.
-      //    El <a> del avatar también es role="link" y no tiene texto; por eso se
-      //    recorren todos los enlaces y se elige el primero que tenga un nombre real.
-      const ACTION_WORDS = /^(me gusta|me encanta|responder|compartir|comentar|seguir|agregar|añadir|ver m[áa]s|ver traducci[óo]n|ocultar|editar|eliminar|todos|cerrar|like|reply|share|comment|follow|see more|see all|view translation|hide|edit|delete)$/i;
-      const TIME_ONLY = /^(\d+\s*[smhdw]|\d+\s*(min|h|d|sem|seg|minuto|hora|d[íi]a|semana|mes|año)s?|hace \d+.*|ayer|just now|now)$/i;
-
-      const cleanText = (t) => (t || '').replace(/^[·•\s]+/, '').replace(/\s+/g, ' ').trim();
-      const linkSamples = [];
-
-      function pickAuthorLink(container) {
-        for (const a of container.querySelectorAll('a[href]')) {
-          const txt = cleanText(a.innerText || a.textContent);
-          const url = a.href || '';
-          if (linkSamples.length < 6) linkSamples.push(`${txt.slice(0, 24)} → ${url.slice(0, 70)}`);
-          if (!txt || txt.length < 2 || txt.length > 90) continue;
-          if (ACTION_WORDS.test(txt) || TIME_ONLY.test(txt)) continue;
-          if (/^[\d\s.,:·•+\-]+$/.test(txt)) continue;
-          // El enlace del perfil suele arrastrar `?comment_id=`: se descartan solo
-          // los enlaces cuya RUTA apunte a la publicación, no la query.
-          if (!url || isPostLink(url)) continue;
-          return { name: txt, url };
-        }
-        // Algunos nombres se renderizan como role="link" sin <a> (sin href).
-        for (const el of container.querySelectorAll('[role="link"]')) {
-          if (el.tagName === 'A') continue;
-          const txt = cleanText(el.innerText || el.textContent);
-          if (!txt || txt.length < 2 || txt.length > 90) continue;
-          if (ACTION_WORDS.test(txt) || TIME_ONLY.test(txt)) continue;
-          if (/^[\d\s.,:·•+\-]+$/.test(txt)) continue;
-          return { name: txt, url: '' };
-        }
-        return null;
-      }
-
-      function authorFromLabel(label) {
-        const txt = cleanText(
-          (label || '')
-            .replace(/^(comentario|comment|respuesta|reply)\b( de| by)?\s*/i, '')
-            .replace(/\s+(hace\s+)?\d+\s*[smhdw].*$/i, '')
-            .replace(/\s*·.*$/, '')
-        );
-        if (txt.length < 2 || txt.length > 90) return null;
-        return { name: txt, url: '' };
-      }
-
-      function collectComments(strict) {
-        // `[role="article"]` cubre la vista normal y la barra lateral del reel;
-        // el aria-label cubre paneles de comentarios sin role="article".
-        const scopes = new Set(document.querySelectorAll('[role="article"]'));
-        document
-          .querySelectorAll('div[aria-label^="Comentario"], div[aria-label^="Comment"]')
-          .forEach((el) => {
-            if (!el.querySelector('[role="article"]')) scopes.add(el);
-          });
-
-        let blocks = 0;
-        let withAuthor = 0;
-        for (const art of scopes) {
-          const label = art.getAttribute('aria-label') || '';
-          const isCommentLabel = /^(comentario|comment|respuesta|reply)/i.test(label);
-          const hasReplyButton = Array.from(art.querySelectorAll('[role="button"]')).some((b) =>
-            /^(responder|reply)$/i.test((b.innerText || '').trim())
-          );
-          // El post principal tiene botón "Comentar" pero no "Responder"; se evita
-          // confundir su caption con un comentario tanto en modo estricto como en el fallback.
-          const hasCommentButton = Array.from(art.querySelectorAll('[role="button"]')).some((b) =>
-            /^(comentar|comment)$/i.test((b.innerText || '').trim())
-          );
-          if (strict) {
-            if (!isCommentLabel && !hasReplyButton) continue;
-          } else if (hasCommentButton && !hasReplyButton) {
-            continue;
-          }
-
-          blocks += 1;
-          let author = pickAuthorLink(art);
-          if (!author && isCommentLabel) author = authorFromLabel(label);
-          if (!author) continue;
-          withAuthor += 1;
-
-          // Se descartan los `dir="auto"` anidados para no duplicar el mismo texto.
-          const textEls = Array.from(art.querySelectorAll('div[dir="auto"], span[dir="auto"]')).filter(
-            (el) => !(el.parentElement && el.parentElement.closest('div[dir="auto"], span[dir="auto"]'))
-          );
-          const commentParts = textEls
-            .map((el) => (el.innerText || '').trim())
-            .filter(
-              (txt) =>
-                txt &&
-                txt !== author.name &&
-                !ACTION_WORDS.test(txt) &&
-                !TIME_ONLY.test(txt) &&
-                !/^ver (m[áa]s|traducci[óo]n)$/i.test(txt)
-            );
-
-          const commentText = commentParts.join(' ').trim();
-          if (!commentText) continue;
-
-          const key = `${author.name.toLowerCase()}|${commentText.slice(0, 80)}`;
-          if (!seenComm.has(key)) {
-            seenComm.add(key);
-            comments.push({ author_name: author.name, profile_url: author.url, comment_text: commentText });
-          }
-        }
-        return { blocks, withAuthor };
-      }
-
-      let commentStats = collectComments(true);
-      if (!comments.length) commentStats = collectComments(false);
-
-      // ESTRATEGIA ADICIONAL PARA REELS DE FACEBOOK
-      // Cuando collectComments no encuentra comentarios, intentar estrategias específicas para Reels
-      if (isFacebookReel && comments.length === 0) {
-        diagnostic.commentFallback = 'started';
-
-        // Estrategia simple: buscar enlaces de perfiles en sidebar con texto de comentario
-        // En Reels, los comentarios suelen estar en contenedores como .rx4zh9c, .rq3m, [role="feed"]
-        const reelSidebarSelectors = [
-          '[role="feed"]',
-          '[data-testid="fbReactionsView"]',
-          '.rx4zh9c',
-          '.rq3m',
-          'section',
-        ];
-
-        for (const sel of reelSidebarSelectors) {
-          const containers = document.querySelectorAll(sel);
-          if (containers.length === 0) continue;
-
-          for (const container of containers) {
-            // Buscar todos los enlaces de perfil en este contenedor
-            const links = container.querySelectorAll('a[href*="facebook.com/"]');
-            for (const link of links) {
-              const name = (link.innerText || '').trim();
-              const url = link.href;
-              if (!name || name.length < 2 || name.length > 80) continue;
-              // Filtrar palabras de acción
-              if (/^(me gusta|me encanta|responder|compartir|agregar|seguir|cerrar|todos|like|love|care|haha|wow|sad|angry|ha ha)/i.test(name)) continue;
-              if (!url) continue;
-
-              // Buscar el texto del comentario en los elementos hermanos
-              const parent = link.closest('div, article, section, li');
-              if (!parent) continue;
-
-              // Buscar span o div con texto de comentario
-              const textElements = parent.querySelectorAll('span, div[dir="auto"]');
-              for (const textEl of textElements) {
-                const txt = (textEl.innerText || '').trim();
-                if (!txt || txt.length < 5 || txt.length > 400) continue;
-                // Filtrar palabras de acción y tiempos
-                if (/^(me gusta|responder|compartir|\d+\s*(hace|hrs|horas|días|dias|seg|min|ayer|just now|ver más))/i.test(txt)) continue;
-
-                const key = `${name.toLowerCase()}|${txt.slice(0, 80)}`;
-                if (!seenComm.has(key)) {
-                  seenComm.add(key);
-                  comments.push({ author_name: name, profile_url: url, comment_text: txt });
-                  break;
-                }
-              }
-
-              // También buscar texto en el mismo nivel que el enlace
-              if (comments.length === 0) {
-                const siblings = Array.from(parent.children || []);
-                for (const sibling of siblings) {
-                  const siblingTxt = (sibling.innerText || '').trim();
-                  if (!siblingTxt || siblingTxt.length < 5 || siblingTxt.length > 400) continue;
-                  if (/^(me gusta|responder|compartir|\d+\s*(hace|hrs|horas))/i.test(siblingTxt)) continue;
-
-                  const key = `${name.toLowerCase()}|${siblingTxt.slice(0, 80)}`;
-                  if (!seenComm.has(key)) {
-                    seenComm.add(key);
-                    comments.push({ author_name: name, profile_url: url, comment_text: siblingTxt });
-                    break;
-                  }
-                }
-              }
-
-              if (comments.length > 0) break;
-            }
-            if (comments.length > 0) break;
-          }
-          if (comments.length > 0) break;
-        }
-
-        // Estrategia 2: Búsqueda por texto de comentario directamente
-        if (comments.length === 0) {
-          const allTextNodes = document.createTreeWalker(
-            document.body,
-            NodeFilter.SHOW_TEXT,
-            {
-              acceptNode: function(node) {
-                const txt = node.textContent.trim();
-                if (!txt || txt.length < 10 || txt.length > 300) return NodeFilter.FILTER_REJECT;
-                const parent = node.parentElement;
-                if (!parent) return NodeFilter.FILTER_REJECT;
-                // Verificar que tiene un enlace de perfil cercano
-                const closestLink = parent.closest('a[href*="facebook.com/"]') || parent.querySelector('a[href*="facebook.com/"]');
-                if (!closestLink) return NodeFilter.FILTER_REJECT;
-                return NodeFilter.FILTER_ACCEPT;
-              }
-            }
-          );
-
-          let node;
-          while ((node = allTextNodes.nextNode())) {
-            const txt = node.textContent.trim();
-            const parent = node.parentElement;
-            const closestLink = parent.closest('a[href*="facebook.com/"]') || parent.querySelector('a[href*="facebook.com/"]');
-            if (closestLink) {
-              const name = (closestLink.innerText || '').trim();
-              const url = closestLink.href;
-              if (!name || name.length < 2 || name.length > 80) continue;
-              if (/^(me gusta|me encanta|responder|compartir|like|love|care|haha|wow|sad|angry)/i.test(name)) continue;
-
-              const key = `${name.toLowerCase()}|${txt.slice(0, 80)}`;
-              if (!seenComm.has(key)) {
-                seenComm.add(key);
-                comments.push({ author_name: name, profile_url: url, comment_text: txt });
-                if (comments.length >= 5) break;
-              }
-            }
-          }
-        }
-
-        commentStats = {
-          blocks: comments.length,
-          withAuthor: comments.filter((c) => c.author_name).length
-        };
-        diagnostic.commentFallback = comments.length > 0 ? `found-${comments.length}` : 'exhausted';
-      }
-
-      diagnostic.commentBlocks = comments.length;
-      diagnostic.commentBlocksWithAuthor = comments.filter((c) => c.author_name).length || 0;
-      diagnostic.sampleLinks = linkSamples.slice(0, 4);
     } else {
-      // TikTok: capturar comentarios visibles del video abierto
-      // Soporte para videos normales y Reels (estructuras diferentes de DOM)
-      await sleep(500); // Espera adicional para cargar dinámicamente los comentarios
-
-      // Detectar si estamos viendo un Reel vs video normal
-      const isReel = /(reel|tiktok\/video\/)(\/|$)/i.test(href) || document.querySelector('video[style*="object-fit:contain"]') !== null;
-
-      const extractCommentData = (item, authorName, profileUrl, commentText) => {
-        if (!authorName || authorName.length < 2) return null;
-        const safeName = authorName.replace(/[^\w\s@.-]/g, '').trim();
-        const safeText = (commentText || '').trim();
-        const key = `${safeName.toLowerCase()}|${safeText.slice(0, 80)}`;
-        if (!seenComm.has(key)) {
-          seenComm.add(key);
-          return { author_name: safeName, profile_url: profileUrl, comment_text: safeText };
-        }
-        return null;
-      };
-
-      if (isReel) {
-        // === CAPTURA PARA REELS ===
-        const reelSelectors = [
-          '[data-e2e="comment-item"]',
-          '[class*="comment-item"]',
-          '.comment-item-wrap',
-          'div[role="listitem"] .comment',
-          '[data-testid="comment-item"]',
-        ];
-
-        for (const sel of reelSelectors) {
-          const reelItems = document.querySelectorAll(sel);
-          for (const item of reelItems) {
-            let authorName = '';
-            let profileUrl = '';
-
-            // Patrón 1: texto del usuario sigue un enlace @
-            const userLinks = item.querySelectorAll('a[href*="@"]');
-            for (const ul of userLinks) {
-              const linkText = (ul.innerText || '').trim();
-              if (linkText && linkText.length > 1 && linkText.length < 50) {
-                authorName = linkText;
-                profileUrl = ul.href;
-                break;
-              }
-            }
-
-            // Patrón 2: div con clase de autor
-            if (!authorName) {
-              const authorDiv = item.querySelector('[class*="author"], [class*="user-name"], .eo1og1y5');
-              if (authorDiv) {
-                authorName = (authorDiv.innerText || '').trim();
-                const parentLink = authorDiv.closest('a');
-                if (parentLink) profileUrl = parentLink.href;
-              }
-            }
-
-            // Patrón 3: span con nombre directo
-            if (!authorName) {
-              const spans = item.querySelectorAll('span');
-              for (const sp of spans) {
-                const txt = (sp.textContent || '').trim();
-                if (txt && /^\S/.test(txt) && txt.length > 1 && txt.length < 50 && !['me gusta', 'responder', 'compartir', 'ver más'].includes(txt.toLowerCase())) {
-                  authorName = txt;
-                  const parentLink = sp.closest('a');
-                  if (parentLink && parentLink.href.includes('@')) {
-                    profileUrl = parentLink.href;
-                  }
-                  break;
-                }
-              }
-            }
-
-            // Buscar texto del comentario
-            let commentText = '';
-            const textSelectors = ['[data-e2e="comment-text"]', '.comment-text', '.eo1og1y5', '[class*="comment-body"]'];
-            for (const ts of textSelectors) {
-              const txtEl = item.querySelector(ts);
-              if (txtEl) {
-                commentText = txtEl.innerText || txtEl.textContent || '';
-                break;
-              }
-            }
-
-            // Fallback: buscar texto descartando botones
-            if (!commentText) {
-              const allSpans = item.querySelectorAll('div span, span span, p, div');
-              for (const el of allSpans) {
-                const txt = (el.textContent || '').trim();
-                if (txt && txt.length > 3 && txt.length < 300 && !/^(me gusta|responder|compartir|ver más|\d+ seg|\d+ hr|\d+ min)$/i.test(txt)) {
-                  const hasButtonAncestor = el.closest('[data-e2e="comment-button"], .like-button, .reply-button');
-                  if (!hasButtonAncestor) {
-                    commentText = txt;
-                    break;
-                  }
-                }
-              }
-            }
-
-            const result = extractCommentData(item, authorName, profileUrl, commentText);
-            if (result) {
-              comments.push(result);
-            }
-          }
-          if (reelItems.length > 0) break;
-        }
-      } else {
-        // === CAPTURA PARA VIDEOS NORMALES ===
-        const ttItems = document.querySelectorAll('[data-e2e="comment-item"], [class*="CommentItemContainer"]');
-
-        for (const item of ttItems) {
-          let authorName = '';
-          let profileUrl = '';
-
-          // Nombre de usuario
-          const userLink = item.querySelector('a[href*="/@"], [data-e2e="comment-username-1"]');
-          if (userLink) {
-            authorName = (userLink.innerText || '').trim();
-            profileUrl = userLink.href || '';
-          } else {
-            // Fallback: buscar en texto
-            const nameSpans = item.querySelectorAll('span, div');
-            for (const span of nameSpans) {
-              const txt = (span.innerText || '').trim();
-              if (txt && txt.length > 1 && txt.length < 50 && !['me gusta', 'responder', 'compartir'].includes(txt.toLowerCase())) {
-                const parentA = span.closest('a');
-                if (parentA && parentA.href.includes('@')) {
-                  authorName = txt;
-                  profileUrl = parentA.href;
-                  break;
-                }
-              }
-            }
-          }
-
-          // Texto del comentario
-          let commentText = '';
-          const textElem = item.querySelector('[data-e2e="comment-level-1"], .comment-text');
-          if (textElem) {
-            commentText = textElem.innerText || '';
-          } else {
-            const divs = item.querySelectorAll('div');
-            for (const div of divs) {
-              const txt = (div.innerText || '').trim();
-              if (txt && txt !== authorName && txt.length > 3 && !/^(me gusta|responder|compartir)$/i.test(txt)) {
-                commentText = txt;
-                break;
-              }
-            }
-          }
-
-          const result = extractCommentData(item, authorName, profileUrl, commentText);
-          if (result) {
-            comments.push(result);
-          }
-        }
-      }
-
-      diagnostic.commentBlocks = comments.length;
-      diagnostic.commentBlocksWithAuthor = comments.length;
-      diagnostic.sampleLinks = linkSamples.slice(0, 4);
+      diagnostic.supported = false;
+      diagnostic.error =
+        'Sitio no soportado. Abre una publicación de Facebook o un video de TikTok.';
     }
+
+    diagnostic.dialogs = document.querySelectorAll('[role="dialog"]').length;
+    diagnostic.sampleLinks = diagnostic.sampleLinks.slice(0, 4);
 
     result = {
       post_url: href,
@@ -891,14 +1387,19 @@ window.__gameaCapturePostData = async function () {
     };
   } catch (err) {
     console.error('Error en extracción de datos:', err);
-    // Retornar estructura por defecto para evitar que popup.js falle
     result = {
-      post_url: window.location.href,
+      post_url: href,
       post_title: document.title || 'Publicación',
       platform,
-      reactions: [],
-      comments: [],
-      diagnostic: { platform, error: err.message, reactionLinks: 0, commentBlocks: 0 },
+      reactions,
+      comments,
+      diagnostic: {
+        ...diagnostic,
+        dialogs: document.querySelectorAll('[role="dialog"]').length,
+        reactionLinks: reactions.length,
+        commentBlocks: comments.length,
+        error: String(err && err.message ? err.message : err),
+      },
     };
   }
 

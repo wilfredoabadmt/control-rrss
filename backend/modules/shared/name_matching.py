@@ -296,6 +296,223 @@ def _full_name_ratio(candidate: str, employee: Any) -> float:
     return SequenceMatcher(None, cand, emp).ratio()
 
 
+def _char_bigrams(text: str) -> set[str]:
+    if not text:
+        return set()
+    if len(text) < 2:
+        return {text}
+    return {text[i : i + 2] for i in range(len(text) - 1)}
+
+
+@dataclass
+class _PreparedEmployee:
+    employee: Any
+    raw_first_tokens: list[str]
+    raw_last_tokens: list[str]
+    first_tokens: set[str]
+    last_tokens: set[str]
+    expanded_first: set[str]
+    variants: list[list[str]]
+    variant_sets: list[set[str]]
+    full_norm: str
+    bigrams: set[str]
+
+
+def _prepare_employee(employee: Any) -> _PreparedEmployee:
+    raw_first_tokens = name_tokens(_field(employee, "first_name"), strip_titles=True)
+    raw_last_tokens = name_tokens(_field(employee, "last_name"), strip_titles=True)
+    if not raw_first_tokens or not raw_last_tokens:
+        full_tokens = name_tokens(_full_name(employee), strip_titles=True)
+        if len(full_tokens) >= 2:
+            if not raw_first_tokens:
+                raw_first_tokens = [full_tokens[0]]
+            if not raw_last_tokens:
+                raw_last_tokens = full_tokens[1:]
+    first_tokens = set(raw_first_tokens)
+    last_tokens = set(raw_last_tokens)
+    expanded_first = expand_first_names(first_tokens)
+    variants = _employee_variants(employee)
+    variant_sets = [set(v) for v in variants]
+    full_norm = normalize_name(_full_name(employee))
+    return _PreparedEmployee(
+        employee=employee,
+        raw_first_tokens=raw_first_tokens,
+        raw_last_tokens=raw_last_tokens,
+        first_tokens=first_tokens,
+        last_tokens=last_tokens,
+        expanded_first=expanded_first,
+        variants=variants,
+        variant_sets=variant_sets,
+        full_norm=full_norm,
+        bigrams=_char_bigrams(full_norm),
+    )
+
+
+def _fuzzy_possible(
+    cand_norm: str,
+    full_norm: str,
+    cand_bigrams: set[str],
+    full_bigrams: set[str],
+) -> bool:
+    """Descarta comparaciones difusas que no pueden alcanzar el umbral 0.88."""
+    if not cand_norm or not full_norm:
+        return False
+    len1, len2 = len(cand_norm), len(full_norm)
+    if 2 * min(len1, len2) / (len1 + len2) < 0.88:
+        return False
+    if min(len1, len2) >= 4 and not (cand_bigrams & full_bigrams):
+        return False
+    return True
+
+
+def _score_prepared(
+    cand_tokens: list[str],
+    cand_set: set[str],
+    cand_norm: str,
+    cand_bigrams: set[str],
+    prep: _PreparedEmployee,
+) -> float:
+    if not cand_tokens:
+        return 0.0
+
+    has_first_match = bool(cand_set & prep.expanded_first)
+    has_last_match = bool(cand_set & prep.last_tokens) or check_surname_acronym(
+        cand_tokens, prep.raw_last_tokens
+    )
+
+    if not has_first_match and not has_last_match:
+        if not _fuzzy_possible(cand_norm, prep.full_norm, cand_bigrams, prep.bigrams):
+            return 0.0
+        ratio = SequenceMatcher(None, cand_norm, prep.full_norm).ratio()
+        if ratio >= 0.88:
+            return round(0.7 + 0.2 * ratio, 3)
+        return 0.0
+    if not has_first_match:
+        return 0.0
+    if not has_last_match and len(cand_tokens) >= 2:
+        return 0.0
+
+    best = 0.0
+    for variant, var_set in zip(prep.variants, prep.variant_sets):
+        if cand_tokens == variant:
+            best = max(best, 1.0)
+            break
+        if cand_set == var_set:
+            best = max(best, 0.98)
+            continue
+        if cand_set <= var_set or var_set <= cand_set:
+            best = max(best, 0.92)
+            continue
+        intersection = cand_set & var_set
+        if intersection:
+            overlap = len(intersection) / max(len(cand_set), len(var_set))
+            if overlap >= 0.5:
+                best = max(best, round(0.75 + 0.15 * overlap, 3))
+
+    if check_surname_acronym(cand_tokens, prep.raw_last_tokens) and (
+        cand_set & prep.expanded_first
+    ):
+        best = max(best, 0.98)
+
+    if best < 1.0:
+        if _fuzzy_possible(cand_norm, prep.full_norm, cand_bigrams, prep.bigrams):
+            ratio = SequenceMatcher(None, cand_norm, prep.full_norm).ratio()
+            if ratio >= 0.88:
+                best = max(best, round(0.7 + 0.2 * ratio, 3))
+
+    return best
+
+
+class EmployeeNameMatcher:
+    """
+    Matcher reutilizable para lotes grandes de nombres (p. ej. 1000+ reacciones).
+    Preindexa tokens y bigramas del padrón para mantener el mismo puntaje y
+    ambigüedad que `best_employee_match` sin recalcular variantes por candidato.
+    """
+
+    def __init__(self, employees: list[Any]):
+        self._prepared = [_prepare_employee(emp) for emp in employees]
+        self._first_index: dict[str, set[int]] = {}
+        self._last_index: dict[str, set[int]] = {}
+        self._bigram_index: dict[str, set[int]] = {}
+        self._short_indices: set[int] = set()
+        for idx, prep in enumerate(self._prepared):
+            for token in prep.expanded_first:
+                self._first_index.setdefault(token, set()).add(idx)
+            for token in prep.last_tokens:
+                self._last_index.setdefault(token, set()).add(idx)
+            for bigram in prep.bigrams:
+                self._bigram_index.setdefault(bigram, set()).add(idx)
+            if len(prep.full_norm) < 4:
+                self._short_indices.add(idx)
+
+    def match(self, candidate: str, threshold: float = MATCH_THRESHOLD) -> NameMatchResult:
+        cand_tokens = name_tokens(candidate, strip_titles=True)
+        if not cand_tokens:
+            return NameMatchResult(None, 0.0, "NONE")
+
+        cand_set = set(cand_tokens)
+        cand_norm = normalize_name(candidate)
+        cand_bigrams = _char_bigrams(cand_norm)
+
+        candidate_indices: set[int] = set()
+        for token in cand_set:
+            idxs = self._first_index.get(token)
+            if idxs:
+                candidate_indices.update(idxs)
+            idxs = self._last_index.get(token)
+            if idxs:
+                candidate_indices.update(idxs)
+        for bigram in cand_bigrams:
+            idxs = self._bigram_index.get(bigram)
+            if idxs:
+                candidate_indices.update(idxs)
+        if len(cand_norm) < 4:
+            candidate_indices.update(range(len(self._prepared)))
+        else:
+            candidate_indices.update(self._short_indices)
+
+        scored: list[tuple[float, _PreparedEmployee]] = []
+        for idx in sorted(candidate_indices):
+            prep = self._prepared[idx]
+            score = _score_prepared(cand_tokens, cand_set, cand_norm, cand_bigrams, prep)
+            if score > 0:
+                scored.append((score, prep))
+        if not scored:
+            return NameMatchResult(None, 0.0, "NONE")
+
+        scored.sort(key=lambda item: item[0], reverse=True)
+        best_score, best_prep = scored[0]
+        if best_score < threshold:
+            return NameMatchResult(None, best_score, "NONE")
+
+        rivals = [
+            prep for score, prep in scored[1:] if best_score - score <= AMBIGUITY_MARGIN
+        ]
+        if rivals:
+            contenders = [best_prep, *rivals]
+            contenders.sort(
+                key=lambda prep: SequenceMatcher(None, cand_norm, prep.full_norm).ratio(),
+                reverse=True,
+            )
+            top_ratio = SequenceMatcher(None, cand_norm, contenders[0].full_norm).ratio()
+            if len(contenders) > 1:
+                second_ratio = SequenceMatcher(
+                    None, cand_norm, contenders[1].full_norm
+                ).ratio()
+                if top_ratio - second_ratio <= FUZZY_MARGIN:
+                    return NameMatchResult(None, best_score, "AMBIGUOUS")
+            best_prep = contenders[0]
+
+        if best_score >= 1.0:
+            reason = "EXACT"
+        elif best_score >= 0.9:
+            reason = "TOKENS"
+        else:
+            reason = "FUZZY"
+        return NameMatchResult(best_prep.employee, best_score, reason)
+
+
 def best_employee_match(
     candidate: str,
     employees: list[Any],
