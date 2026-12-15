@@ -88,11 +88,18 @@ captureBtn.addEventListener('click', async () => {
       func: () => window.__gameaCapturePostData(),
     });
 
+    // Manejar caso donde result sea null (error en ejecución del contenido)
+    if (!result) {
+      throw new Error('Error al ejecutar script de extracción. La función de contenido no retornó datos.');
+    }
+
     const d = (result && result.diagnostic) || {};
+    const reactions = (result && result.reactions) || [];
+    const comments = (result && result.comments) || [];
 
     // Validar si hay datos para procesar
-    const hasReactions = result.reactions.length > 0;
-    const hasComments = result.comments.length > 0;
+    const hasReactions = reactions.length > 0;
+    const hasComments = comments.length > 0;
     const hasReactionLinks = d.reactionLinks > 0;
     const hasCommentBlocks = d.commentBlocks > 0 || d.commentBlocksWithAuthor > 0;
 
@@ -137,7 +144,7 @@ captureBtn.addEventListener('click', async () => {
     }
 
     showStatus(
-      `Enviando ${result.reactions.length} reacciones y ${result.comments.length} comentarios al servidor...`,
+      `Enviando ${reactions.length} reacciones y ${comments.length} comentarios al servidor...`,
       'info'
     );
 
@@ -145,8 +152,8 @@ captureBtn.addEventListener('click', async () => {
       post_url: result.post_url,
       post_title: result.post_title,
       platform: result.platform,
-      reactions: result.reactions,
-      comments: result.comments,
+      reactions: reactions,
+      comments: comments,
     };
 
     const apiResp = await fetch(`${stored.apiUrl}/api/v1/monitoring/hub/auto-capture`, {
@@ -167,9 +174,9 @@ captureBtn.addEventListener('click', async () => {
       throw new Error(body.detail || 'Error en el servidor al guardar.');
     }
 
-    const noReactionsHint = result.reactions.length
+    const noReactionsHint = reactions.length
       ? body.reactions_matched === 0
-        ? ` (se detectaron ${result.reactions.length} reacciones, pero ninguna coincide con el padrón)`
+        ? ` (se detectaron ${reactions.length} reacciones, pero ninguna coincide con el padrón)`
         : ''
       : ` (sin reacciones${d.platform === 'FACEBOOK' ? ` - diálogo ${d.reactionDialogOpen ? 'abierto' : 'cerrado'}, ${d.reactionLinks} enlaces, ${d.dialogs} diálogos` : d.platform === 'TIKTOK' ? '' : ''})`;
 
@@ -182,8 +189,8 @@ captureBtn.addEventListener('click', async () => {
     // Log diagnóstico para depurar reels y casos sin reacciones
     console.log('Captura:', {
       platform: d.platform,
-      reactions: result.reactions.length,
-      comments: result.comments.length,
+      reactions: reactions.length,
+      comments: comments.length,
       dialogs: d.dialogs,
       reactionLinks: d.reactionLinks,
       reactionDialogOpen: d.reactionDialogOpen,
