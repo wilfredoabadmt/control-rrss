@@ -90,10 +90,14 @@ captureBtn.addEventListener('click', async () => {
 
     if (!result || (!result.reactions.length && !result.comments.length)) {
       const d = (result && result.diagnostic) || {};
+      const dialogState =
+        d.platform === 'FACEBOOK'
+          ? `, diálogo de reacciones ${d.reactionDialogOpen ? 'abierto' : 'no abierto'}`
+          : '';
       const detail =
         `Diagnóstico: ${d.platform || 'desconocido'}, ${d.dialogs || 0} diálogos, ` +
         `${d.reactionLinks || 0} reacciones y ${d.commentBlocks || 0} bloques de comentarios ` +
-        `(${d.commentBlocksWithAuthor || 0} con autor, diálogo de reacciones ${d.reactionDialogOpen ? 'abierto' : 'no abierto'}).`;
+        `(${d.commentBlocksWithAuthor || 0} con autor${dialogState}).`;
       const sample =
         !d.commentBlocksWithAuthor && Array.isArray(d.sampleLinks) && d.sampleLinks.length
           ? ` Enlaces vistos: ${d.sampleLinks.slice(0, 2).join(' | ')}`
