@@ -432,7 +432,6 @@ window.__gameaCapturePostData = async function () {
           }
         }
       }
-      diagnostic.reactionLinks = reactions.length;
     } else if (!isFacebookReel) {
       // Para posts normales (no Reels), intentar extraer reacciones de cualquier scope visible
       for (const scope of reactionScopes) {
@@ -454,8 +453,10 @@ window.__gameaCapturePostData = async function () {
           }
         }
       }
-      diagnostic.reactionLinks = reactions.length;
     }
+
+    // Actualizar diagnostic con el total de reacciones detectadas
+    diagnostic.reactionLinks = reactions.length;
 
     // 2. Extraer comentarios visibles en el DOM del post.
     //    El <a> del avatar también es role="link" y no tiene texto; por eso se
