@@ -94,8 +94,12 @@ captureBtn.addEventListener('click', async () => {
         `Diagnóstico: ${d.platform || 'desconocido'}, ${d.dialogs || 0} diálogos, ` +
         `${d.reactionLinks || 0} reacciones y ${d.commentBlocks || 0} bloques de comentarios ` +
         `(${d.commentBlocksWithAuthor || 0} con autor).`;
+      const sample =
+        !d.commentBlocksWithAuthor && Array.isArray(d.sampleLinks) && d.sampleLinks.length
+          ? ` Enlaces vistos: ${d.sampleLinks.slice(0, 2).join(' | ')}`
+          : '';
       throw new Error(
-        `No se detectaron reacciones ni comentarios visibles. ${detail} ` +
+        `No se detectaron reacciones ni comentarios visibles. ${detail}${sample} ` +
           'Abre la publicación o el diálogo de reacciones primero.'
       );
     }

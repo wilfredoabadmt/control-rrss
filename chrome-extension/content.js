@@ -79,16 +79,52 @@ window.__gameaCapturePostData = async function () {
     const ACTION_WORDS = /^(me gusta|me encanta|responder|compartir|comentar|seguir|agregar|añadir|ver m[áa]s|ver traducci[óo]n|ocultar|editar|eliminar|todos|cerrar|like|reply|share|comment|follow|see more|see all|view translation|hide|edit|delete)$/i;
     const TIME_ONLY = /^(\d+\s*[smhdw]|\d+\s*(min|h|d|sem|seg|minuto|hora|d[íi]a|semana|mes|año)s?|hace \d+.*|ayer|just now|now)$/i;
 
+    const cleanText = (t) => (t || '').replace(/^[·•\s]+/, '').replace(/\s+/g, ' ').trim();
+    const isPostLink = (url) => {
+      let path = url || '';
+      try {
+        path = new URL(url, location.origin).pathname;
+      } catch (_) {
+        path = String(path).split(/[?#]/)[0];
+      }
+      return /\/(photo|posts|videos|watch|reel|share|story)\b|permalink\.php/i.test(path);
+    };
+    const linkSamples = [];
+
     function pickAuthorLink(container) {
       for (const a of container.querySelectorAll('a[href]')) {
-        const txt = (a.innerText || a.textContent || '').replace(/\s+/g, ' ').trim();
+        const txt = cleanText(a.innerText || a.textContent);
+        const url = a.href || '';
+        if (linkSamples.length < 6) linkSamples.push(`${txt.slice(0, 24)} → ${url.slice(0, 70)}`);
         if (!txt || txt.length < 2 || txt.length > 90) continue;
         if (ACTION_WORDS.test(txt) || TIME_ONLY.test(txt)) continue;
-        const url = a.href || '';
-        if (!url || /comment_id=|\/photo|\/posts\/|\/videos\/|\/watch|permalink\.php/i.test(url)) continue;
+        if (/^[\d\s.,:·•+\-]+$/.test(txt)) continue;
+        // El enlace del perfil suele arrastrar `?comment_id=`: se descartan solo
+        // los enlaces cuya RUTA apunte a la publicación, no la query.
+        if (!url || isPostLink(url)) continue;
         return { name: txt, url };
       }
+      // Algunos nombres se renderizan como role="link" sin <a> (sin href).
+      for (const el of container.querySelectorAll('[role="link"]')) {
+        if (el.tagName === 'A') continue;
+        const txt = cleanText(el.innerText || el.textContent);
+        if (!txt || txt.length < 2 || txt.length > 90) continue;
+        if (ACTION_WORDS.test(txt) || TIME_ONLY.test(txt)) continue;
+        if (/^[\d\s.,:·•+\-]+$/.test(txt)) continue;
+        return { name: txt, url: '' };
+      }
       return null;
+    }
+
+    function authorFromLabel(label) {
+      const txt = cleanText(
+        label
+          .replace(/^(comentario|comment|respuesta|reply)\b( de| by)?\s*/i, '')
+          .replace(/\s+(hace\s+)?\d+\s*[smhdw].*$/i, '')
+          .replace(/\s*·.*$/, '')
+      );
+      if (txt.length < 2 || txt.length > 90) return null;
+      return { name: txt, url: '' };
     }
 
     function collectComments(strict) {
@@ -121,7 +157,8 @@ window.__gameaCapturePostData = async function () {
         }
 
         blocks += 1;
-        const author = pickAuthorLink(art);
+        let author = pickAuthorLink(art);
+        if (!author && isCommentLabel) author = authorFromLabel(label);
         if (!author) continue;
         withAuthor += 1;
 
@@ -156,6 +193,7 @@ window.__gameaCapturePostData = async function () {
     if (!comments.length) commentStats = collectComments(false);
     diagnostic.commentBlocks = commentStats.blocks;
     diagnostic.commentBlocksWithAuthor = commentStats.withAuthor;
+    diagnostic.sampleLinks = linkSamples.slice(0, 4);
   } else {
     // TikTok: capturar comentarios visibles del video abierto
     // Soporte para videos normales y Reels (estructuras diferentes de DOM)
