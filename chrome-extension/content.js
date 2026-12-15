@@ -29,6 +29,7 @@ window.__gameaCapturePostData = async function () {
     reactionAttemptedOpen: false,
     reactionSummaryCandidates: 0,
     reactionSummarySamples: [],
+    reactionScope: '',
     reactionRoots: 0,
     reactionScrollSteps: 0,
     reactionLoadMoreClicks: 0,
@@ -546,6 +547,94 @@ window.__gameaCapturePostData = async function () {
     return false;
   }
 
+  function isCommentArticle(article) {
+    if (!article) return false;
+    const label = cleanText((article.getAttribute && article.getAttribute('aria-label')) || '');
+    if (/^(comentario|comment|respuesta|reply)\b/i.test(label)) return true;
+    if (article.querySelector('[role="article"]')) return false;
+    if (!hasReplyButton(article) || hasCommentInput(article)) return false;
+    const txt = cleanText(article.innerText || article.textContent || '').slice(0, 400);
+    if (/\b(comentar|comment|compartir|share)\b/i.test(txt)) return false;
+    return true;
+  }
+
+  function isInsideCommentBlock(el) {
+    if (!el) return false;
+    let node = el;
+    for (let depth = 0; depth < 14 && node && node !== document.body; depth++, node = node.parentElement) {
+      const label = cleanText((node.getAttribute && node.getAttribute('aria-label')) || '');
+      if (/^(comentario|comment|respuesta|reply)\b/i.test(label)) return true;
+      if (node.getAttribute && node.getAttribute('role') === 'article') {
+        return isCommentArticle(node);
+      }
+    }
+    let p = el.parentElement;
+    for (let d = 0; d < 4 && p && p !== document.body; d++, p = p.parentElement) {
+      const t = cleanText(p.innerText || p.textContent || '');
+      if (t.length > 450) break;
+      if (
+        /(^|\s)(responder|reply)(\s|$)/i.test(t) &&
+        !/(^|\s)(comentar|comment|compartir|share)(\s|$)/i.test(t)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function getCurrentPostIds() {
+    const ids = new Set();
+    const u = parseUrl(window.location.href);
+    if (!u) return ids;
+    for (const key of ['story_fbid', 'fbid', 'v', 'id']) {
+      const val = u.searchParams.get(key);
+      if (val && /^\d{4,}$/.test(val)) ids.add(val);
+    }
+    const m = u.pathname.match(/\/(?:posts|videos|reels?|photos?)\/([^/?#]+)/i);
+    if (m && m[1] && m[1].length >= 4) ids.add(m[1]);
+    return ids;
+  }
+
+  function getTargetPostScope() {
+    const dialogs = Array.from(document.querySelectorAll('[role="dialog"]')).filter(isVisible);
+    for (let i = dialogs.length - 1; i >= 0; i--) {
+      const dlg = dialogs[i];
+      if (isExcludedSurface(dlg)) continue;
+      if (dialogHasReactionHeading(dlg)) continue;
+      if (dlg.querySelector('[role="article"]') || dlg.querySelector('[contenteditable="true"]')) {
+        return { root: dlg, via: 'modal' };
+      }
+    }
+
+    const articles = Array.from(document.querySelectorAll('[role="article"]')).filter(
+      (a) => isVisible(a) && !isCommentArticle(a) && !isExcludedSurface(a)
+    );
+    const ids = getCurrentPostIds();
+    if (ids.size > 0) {
+      const idList = Array.from(ids);
+      const match = articles.find((a) => {
+        const hrefs = Array.from(a.querySelectorAll('a[href]')).map((x) => x.href || '');
+        if (hrefs.some((h) => idList.some((id) => h.includes(id)))) return true;
+        const html = a.innerHTML || '';
+        return idList.some((id) => id.length >= 5 && html.includes(id));
+      });
+      if (match) return { root: match, via: 'url-article' };
+    }
+
+    if (articles.length > 0) {
+      const sorted = articles.slice().sort((a, b) => {
+        const ra = a.getBoundingClientRect();
+        const rb = b.getBoundingClientRect();
+        const va = ra.bottom > 0 && ra.top < window.innerHeight ? 0 : 1;
+        const vb = rb.bottom > 0 && rb.top < window.innerHeight ? 0 : 1;
+        if (va !== vb) return va - vb;
+        return Math.abs(ra.top) - Math.abs(rb.top);
+      });
+      return { root: sorted[0], via: 'feed-first' };
+    }
+    return { root: null, via: 'document' };
+  }
+
   function hasReactionContextNearby(target) {
     if (!target) return false;
     let node = target.parentElement;
@@ -586,6 +675,9 @@ window.__gameaCapturePostData = async function () {
   function findReactionSummaryCandidates() {
     const byTarget = new Map();
     const scored = [];
+    const scope = getTargetPostScope();
+    diagnostic.reactionScope = scope.via;
+    const searchRoot = scope.root || document;
     const reactionAction =
       /^(me gusta|like|me encanta|love|me importa|care|me divierte|haha|me asombra|wow|me entristece|sad|me enoja|angry)(\b|:|\s*\(|\s*\d)/i;
     const countOnly = /^\d[\d.,\s]*(?:mil|millones?|k|m|b)?$/i;
@@ -594,8 +686,10 @@ window.__gameaCapturePostData = async function () {
 
     const consider = (el, isLeafPass = false) => {
       if (!el || !el.isConnected) return;
+      if (scope.root && !scope.root.contains(el)) return;
       if (isInsideExcludedLabel(el)) return;
       if (isExcludedSurface(el)) return;
+      if (isInsideCommentBlock(el)) return;
       if (el.closest && el.closest('[contenteditable="true"], textarea, script, style, svg')) return;
       if (el.closest && el.closest('a[href]')) {
         const anchor = el.closest('a[href]');
@@ -606,6 +700,8 @@ window.__gameaCapturePostData = async function () {
 
       const target = getClickableTarget(el);
       if (!target || !target.isConnected || isInsideExcludedLabel(target)) return;
+      if (scope.root && !scope.root.contains(target)) return;
+      if (isInsideCommentBlock(target)) return;
       if (target.querySelectorAll('[role="button"], button').length > 3) return;
       if (target.querySelector && target.querySelector('[contenteditable="true"]')) return;
 
@@ -672,6 +768,7 @@ window.__gameaCapturePostData = async function () {
       if (/\d|ver|see|qui[eé]n|who|personas|people|todas|all|mil|k/i.test(combined)) score += 2;
       if (/^(ver|see|todas|all)\b/i.test(text) || /^(ver|see)\b/i.test(combined)) score += 1;
       if (target.closest && target.closest('[role="article"]')) score += 1;
+      if (scope.root && scope.via !== 'document') score += 2;
       if (isLeafPass && !isButtonLike(target) && target === el) score -= 3;
 
       const existing = byTarget.get(target);
@@ -684,12 +781,12 @@ window.__gameaCapturePostData = async function () {
       scored.push(item);
     };
 
-    const semantic = document.querySelectorAll(
+    const semantic = searchRoot.querySelectorAll(
       '[role="button"], [tabindex], button, [aria-label], [title], [role="link"], a[href], [data-testid]'
     );
     for (const el of semantic) consider(el, false);
 
-    const leaves = document.querySelectorAll('span, div');
+    const leaves = searchRoot.querySelectorAll('span, div');
     let leafChecked = 0;
     for (const el of leaves) {
       if (el.children.length > 0) continue;
@@ -708,7 +805,7 @@ window.__gameaCapturePostData = async function () {
 
     // Respaldo: frases de resumen ("A 123 personas les gusta esto") cuyo botón
     // clicable es un elemento hermano o el contenedor inmediato.
-    for (const el of document.querySelectorAll('span, div')) {
+    for (const el of searchRoot.querySelectorAll('span, div')) {
       if (el.children.length > 2) continue;
       const txt = cleanText(el.textContent || '');
       if (!txt || txt.length > 90) continue;
@@ -720,6 +817,7 @@ window.__gameaCapturePostData = async function () {
       ) {
         continue;
       }
+      if (isInsideCommentBlock(el)) continue;
       const parent = el.parentElement;
       const target =
         getClickableTarget(el) !== el
@@ -729,7 +827,9 @@ window.__gameaCapturePostData = async function () {
               (parent.getAttribute('role') === 'button' ? parent : null) ||
               parent);
       if (!target || !target.isConnected || !isVisible(target)) continue;
+      if (scope.root && !scope.root.contains(target)) continue;
       if (isInsideExcludedLabel(target) || isExcludedSurface(target)) continue;
+      if (isInsideCommentBlock(target)) continue;
       const existing = byTarget.get(target);
       if (existing) {
         existing.score += 6;

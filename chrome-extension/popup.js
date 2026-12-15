@@ -197,9 +197,17 @@ function renderCaptureResult(body, payload, diagnostic) {
         .slice(0, 3)
         .join(' | ')}.`;
     }
+    const scopeLabels = {
+      modal: 'ventana de publicación abierta',
+      'url-article': 'publicación del enlace actual',
+      'feed-first': 'primer post visible',
+      document: 'toda la página',
+    };
+    const scopeLabel =
+      scopeLabels[diagnostic.reactionScope] || diagnostic.reactionScope || 'toda la página';
     appendResultNote(
       section,
-      `Botón de reacciones: ${buttonInfo}; diálogo de reacciones: ${
+      `Ámbito del post: ${scopeLabel}; botón de reacciones: ${buttonInfo}; diálogo de reacciones: ${
         diagnostic.reactionDialogOpen ? 'abierto' : 'no detectado'
       }; raíces analizadas: ${diagnostic.reactionRoots || 0}; desplazamientos: ${
         diagnostic.reactionScrollSteps || 0
