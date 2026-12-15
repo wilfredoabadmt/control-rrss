@@ -951,14 +951,15 @@ window.__gameaCapturePostData = async function () {
     diagnostic.sampleLinks = linkSamples.slice(0, 4);
   }
 
-  return {
-    post_url: href,
-    post_title: document.title || `Publicación ${platform}`,
-    platform,
-    reactions,
-    comments,
-    diagnostic,
-  };
+  try {
+    return {
+      post_url: href,
+      post_title: document.title || `Publicación ${platform}`,
+      platform,
+      reactions,
+      comments,
+      diagnostic,
+    };
   } catch (err) {
     console.error('Error en extracción de datos:', err);
     // Retornar estructura por defecto para evitar que popup.js falle
@@ -970,5 +971,4 @@ window.__gameaCapturePostData = async function () {
       comments: [],
       diagnostic: { platform, error: err.message, reactionLinks: 0, commentBlocks: 0 },
     };
-  }
-};
+  };
