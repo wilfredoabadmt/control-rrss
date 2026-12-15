@@ -470,6 +470,124 @@ window.__gameaCapturePostData = async function () {
     diagnostic.commentBlocks = commentStats.blocks;
     diagnostic.commentBlocksWithAuthor = commentStats.withAuthor;
     diagnostic.sampleLinks = linkSamples.slice(0, 4);
+
+    // ESTRATEGIA ADICIONAL PARA REELS DE FACEBOOK
+    // Cuando collectComments no encuentra comentarios, intentar estrategias específicas para Reels
+    if (isFacebookReel && comments.length === 0) {
+      diagnostic.commentFallback = 'started';
+
+      // Selectores específicos para contenedores de comentarios en Reels de Facebook
+      const fbReelCommentSelectors = [
+        '[role="feed"]',
+        '[data-testid="fbReactionsView"]',
+        'section',
+        'div[role="feed"]',
+      ];
+
+      for (const sel of fbReelCommentSelectors) {
+        const container = document.querySelector(sel);
+        if (!container) continue;
+
+        // Buscar items de comentario con estructura típica de Reels
+        const commentItems = container.querySelectorAll('[role="listitem"]');
+        const filteredItems = [];
+        for (const item of commentItems) {
+          const itemLink = item.querySelector('a[href*="facebook.com/"]');
+          if (itemLink && !itemLink.href.includes('/posts') && !itemLink.href.includes('/photo') && !itemLink.href.includes('/permalink')) {
+            filteredItems.push(item);
+          }
+        }
+
+        for (const item of filteredItems) {
+          const itemText = (item.innerText || item.textContent || '').trim();
+          if (!itemText || itemText.length < 5 || itemText.length > 500) continue;
+          if (/^(me gusta|me encanta|responder|compartir|agregar|seguir|cerrar|todos)$/i.test(itemText)) continue;
+          if (/^\d+$/.test(itemText)) continue; // Solo números, probablemente timestamp
+
+          // Buscar autor dentro del item
+          const authorLink = item.querySelector('a[href*="facebook.com/"]');
+          const authorName = authorLink ? (authorLink.innerText || '').replace(/\s+/g, ' ').trim() : '';
+          const authorUrl = authorLink ? authorLink.href : '';
+
+          // Si no hay nombre, intentar extraer del aria-label
+          const ariaLabel = item.getAttribute('aria-label') || item.closest('[aria-label]')?.getAttribute('aria-label') || '';
+          let finalAuthor = authorName;
+          let finalUrl = authorUrl;
+
+          if (!finalAuthor && ariaLabel) {
+            const labelMatch = ariaLabel.match(/^(comentario|comment|respuesta|reply)\s+(?:de|by)?\s*([^\s·]+)/i);
+            if (labelMatch) {
+              finalAuthor = labelMatch[2].replace(/[·\s]+$/, '').trim();
+            }
+          }
+
+          // Validar autor
+          if (!finalAuthor || finalAuthor.length < 3 || finalAuthor.length > 60) continue;
+          if (/^(me gusta|me encanta|responder|compartir|agregar|seguir|cerrar|todos)$/i.test(finalAuthor)) continue;
+
+          const key = `${finalAuthor.toLowerCase()}|${itemText.slice(0, 80)}`;
+          if (!seenComm.has(key)) {
+            seenComm.add(key);
+            comments.push({
+              author_name: finalAuthor,
+              profile_url: finalUrl,
+              comment_text: itemText
+            });
+            commentStats.blocks += 1;
+            commentStats.withAuthor += 1;
+          }
+        }
+
+        if (comments.length > 0) break;
+      }
+
+      // Fallback final: buscar en spans/divs con texto de comentario
+      if (comments.length === 0) {
+        const commentTextElements = document.querySelectorAll('div[dir="auto"], span[dir="auto"]');
+        for (const textEl of commentTextElements) {
+          const text = (textEl.innerText || textEl.textContent || '').trim();
+          if (!text || text.length < 5 || text.length > 500) continue;
+          if (/^(me gusta|me encanta|responder|compartir|agregar|seguir|cerrar|todos)$/i.test(text)) continue;
+
+          // Verificar que tiene un autor cercano
+          const parentSection = textEl.closest('[role="article"], div[role="listitem"], section');
+          if (!parentSection) continue;
+
+          // Buscar enlaces de perfil y filtrar después
+          const allLinks = parentSection.querySelectorAll('a[href*="facebook.com/"]');
+          let authorName = '';
+          let authorUrl = '';
+          for (const a of allLinks) {
+            if (!a.href.includes('/posts') && !a.href.includes('/photo') && !a.href.includes('/permalink')) {
+              authorName = (a.innerText || '').replace(/\s+/g, ' ').trim();
+              authorUrl = a.href;
+              break;
+            }
+          }
+
+          if (!authorName || authorName.length < 3 || authorName.length > 60) continue;
+          if (/^(me gusta|me encanta|responder|compartir|agregar|seguir|cerrar|todos)$/i.test(authorName)) continue;
+
+          const key = `${authorName.toLowerCase()}|${text.slice(0, 80)}`;
+          if (!seenComm.has(key)) {
+            seenComm.add(key);
+            comments.push({
+              author_name: authorName,
+              profile_url: authorUrl,
+              comment_text: text
+            });
+          }
+        }
+
+        if (comments.length > 0) {
+          commentStats = { blocks: comments.length, withAuthor: comments.length };
+        }
+      }
+
+      diagnostic.commentBlocks = commentStats.blocks;
+      diagnostic.commentBlocksWithAuthor = commentStats.withAuthor;
+      diagnostic.commentFallback = comments.length > 0 ? `found-${comments.length}` : 'exhausted';
+    }
   } else {
     // TikTok: capturar comentarios visibles del video abierto
     // Soporte para videos normales y Reels (estructuras diferentes de DOM)
