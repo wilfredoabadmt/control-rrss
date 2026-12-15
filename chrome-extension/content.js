@@ -28,14 +28,33 @@ window.__gameaCapturePostData = async function () {
   const seenComm = new Set();
 
   // Helper to check if URL is a post link (needed early for Reels)
-  function isPostLink(url) {
+  // NOTA: para Reels, excluimos 'reel' de esta lista para permitir enlaces de perfiles
+  function isPostLink(url, allowReel = true) {
     let path = url || '';
     try {
       path = new URL(url, location.origin).pathname;
     } catch (_) {
       path = String(path).split(/[?#]/)[0];
     }
-    return /\/(photo|posts|videos|watch|reel|share|story)\b|permalink\.php/i.test(path);
+    // Normalizar: quitar barra final
+    path = path.replace(/\/+$/, '');
+    // Un path es de publicación si:
+    // 1. Termina exactamente en /reel, /photo, /posts, /video, /watch, /share, /story
+    // 2. O contiene /photo.php, /permalink.php
+    const postPathPatterns = [
+      /\/reel$/,
+      /\/photo$/,
+      /\/posts\/?$/,
+      /\/videos\/?$/,
+      /\/watch$/,
+      /\/share$/,
+      /\/story$/,
+      /\/photo\.php$/,
+      /\/permalink\.php$/,
+      /\/posts\/\d+$/,
+      /\/videos\/\d+$/,
+    ];
+    return postPathPatterns.some((p) => p.test(path));
   }
 
   const diagnostic = { platform, reactionDialogOpen: undefined, dialogs: 0, reactionLinks: 0 };
@@ -274,8 +293,9 @@ window.__gameaCapturePostData = async function () {
 
         // Estrategia 3: Búsqueda global en toda la página de enlaces de perfil (fallback Reels)
         if (reactions.length === 0) {
+          // Buscar enlaces de perfiles, excluyendo solo enlaces directos a publicaciones
           const allProfileLinks = document.querySelectorAll(
-            'a[href*="facebook.com/"]:not([href*="posts"]):not([href*="/photo"]):not([href*="permalink.php"]):not([href*="?comment_id"]):not([href*="/permalink"]):not([href*="/watch"]):not([href*="mc_imp"]):not([href*="timeline"]):not([href*="/group"])'
+            'a[href*="facebook.com/"]'
           );
 
           for (const a of allProfileLinks) {
@@ -284,6 +304,13 @@ window.__gameaCapturePostData = async function () {
             if (!name || name.length < 2 || name.length > 80) continue;
             if (/^(me gusta|me encanta|responder|compartir|agregar|seguir|cerrar|todos|like|love|care|haha|wow|sad|angry|comment|share)$/i.test(name)) continue;
             if (!url) continue;
+
+            // Verificar que no sea un enlace a publicación (no un perfil)
+            // Un enlace a publicación tiene el path que apunta al post/reel original
+            const urlPath = new URL(url, location.origin).pathname.replace(/\/+$/, '');
+            const isPostUrl = /^\/(photo|posts|videos|watch|photo\.php|permalink\.php|share|story)/i.test(urlPath) ||
+              /^\/(posts|videos|photo)\/\d+/i.test(urlPath);
+            if (isPostUrl && !a.closest('.rx4zh9c, .rq3m')) continue;
 
             // Para Reels, ser menos restrictivo con el filtro de iconos
             const isReelLink = a.closest('.rx4zh9c, .rq3m, [role="feed"], [data-testid="fbReactionsView"]') !== null;
@@ -572,186 +599,112 @@ window.__gameaCapturePostData = async function () {
       if (isFacebookReel && comments.length === 0) {
         diagnostic.commentFallback = 'started';
 
-        // Estrategia 1: Buscar en [role="feed"] (sidebar de Reels)
-        if (commentStats.blocks === 0) {
-          const feedElements = document.querySelectorAll('[role="feed"]');
-          for (const feed of feedElements) {
-            const textElements = feed.querySelectorAll('div[dir="auto"]');
-            for (const textEl of textElements) {
-              const text = textEl.innerText.trim();
-              if (!text || text.length < 5 || text.length > 500) continue;
-              const isAction = /^(me gusta|me encanta|responder|compartir|agregar|seguir|cerrar|todos|\d+ seg|\d+ hr|\d+ min|ver más|ver traducción|hide|edit|delete|reply)$/i;
-              if (isAction.test(text)) continue;
+        // Estrategia simple: buscar enlaces de perfiles en sidebar con texto de comentario
+        // En Reels, los comentarios suelen estar en contenedores como .rx4zh9c, .rq3m, [role="feed"]
+        const reelSidebarSelectors = [
+          '[role="feed"]',
+          '[data-testid="fbReactionsView"]',
+          '.rx4zh9c',
+          '.rq3m',
+          'section',
+        ];
 
-              const parent = textEl.closest('div');
-              if (!parent) continue;
-              const authorLink = parent.querySelector('a[href*="facebook.com/"]');
-              if (authorLink) {
-                const authorName = (authorLink.innerText || '').replace(/\s+/g, ' ').trim();
-                const authorUrl = authorLink.href;
-                if (authorName && authorName.length >= 2 && authorName.length <= 60) {
-                  if (isAction.test(authorName)) continue;
-                  const key = `${authorName.toLowerCase()}|${text.slice(0, 80)}`;
-                  if (!seenComm.has(key)) {
-                    seenComm.add(key);
-                    comments.push({ author_name: authorName, profile_url: authorUrl, comment_text: text });
-                  }
-                }
-              }
-            }
-            if (comments.length > 0) break;
-          }
-        }
+        for (const sel of reelSidebarSelectors) {
+          const containers = document.querySelectorAll(sel);
+          if (containers.length === 0) continue;
 
-        // Estrategia 2: Buscar en section y divs con rol listitem (estructura Reels)
-        if (commentStats.blocks === 0) {
-          const containers = document.querySelectorAll('section, div[role="listitem"], [role="feed"]');
           for (const container of containers) {
-            const items = container.querySelectorAll(':scope > div, :scope > article, .rq3m, .rx4zh9c');
-            for (const item of items) {
-              const textDivs = item.querySelectorAll('div[dir="auto"], span');
-              for (const textDiv of textDivs) {
-                const text = textDiv.innerText.trim();
-                if (!text || text.length < 5 || text.length > 500) continue;
-                const isAction = /^(me gusta|me encanta|responder|compartir|\d+\s*(hace|hrs|horas|días|dias|seg|min|ayer|just now|ver más|ver traducción)$/i;
-                if (isAction.test(text)) continue;
+            // Buscar todos los enlaces de perfil en este contenedor
+            const links = container.querySelectorAll('a[href*="facebook.com/"]');
+            for (const link of links) {
+              const name = (link.innerText || '').trim();
+              const url = link.href;
+              if (!name || name.length < 2 || name.length > 80) continue;
+              // Filtrar palabras de acción
+              if (/^(me gusta|me encanta|responder|compartir|agregar|seguir|cerrar|todos|like|love|care|haha|wow|sad|angry|ha ha)/i.test(name)) continue;
+              if (!url) continue;
 
-                const links = item.querySelectorAll('a[href*="facebook.com/"]');
-                for (const link of links) {
-                  const url = link.href;
-                  const pathPart = url.split('?')[0];
-                  if (!url || /\/posts\/|\/photo\b/.test(pathPart)) continue;
-                  const name = (link.innerText || '').replace(/\s+/g, ' ').trim();
-                  if (name && name.length >= 2 && name.length <= 60) {
-                    if (/^(me gusta|responder|compartir|agregar|seguir|cerrar|todos)$/i.test(name)) continue;
-                    const key = `${name.toLowerCase()}|${text.slice(0, 80)}`;
-                    if (!seenComm.has(key)) {
-                      seenComm.add(key);
-                      comments.push({ author_name: name, profile_url: url, comment_text: text });
-                      break;
-                    }
-                  }
+              // Buscar el texto del comentario en los elementos hermanos
+              const parent = link.closest('div, article, section, li');
+              if (!parent) continue;
+
+              // Buscar span o div con texto de comentario
+              const textElements = parent.querySelectorAll('span, div[dir="auto"]');
+              for (const textEl of textElements) {
+                const txt = (textEl.innerText || '').trim();
+                if (!txt || txt.length < 5 || txt.length > 400) continue;
+                // Filtrar palabras de acción y tiempos
+                if (/^(me gusta|responder|compartir|\d+\s*(hace|hrs|horas|días|dias|seg|min|ayer|just now|ver más))/i.test(txt)) continue;
+
+                const key = `${name.toLowerCase()}|${txt.slice(0, 80)}`;
+                if (!seenComm.has(key)) {
+                  seenComm.add(key);
+                  comments.push({ author_name: name, profile_url: url, comment_text: txt });
+                  break;
                 }
-                if (comments.length > 0) break;
               }
-              if (comments.length > 0) break;
-            }
-            if (comments.length > 0) break;
-          }
-        }
 
-        // Estrategia 3: Búsqueda global de spans con texto
-        if (commentStats.blocks === 0) {
-          const allTextSpans = document.querySelectorAll('span');
-          const processedSpans = new Set();
-          for (const span of allTextSpans) {
-            if (processedSpans.has(span)) continue;
-            const text = span.innerText.trim();
-            if (!text || text.length < 10 || text.length > 400) continue;
-            if (/^(me gusta|responder|compartir|ver más|\d+ seg|\d+ hr|\d+ min|ayer|just now)$/i.test(text)) continue;
+              // También buscar texto en el mismo nivel que el enlace
+              if (comments.length === 0) {
+                const siblings = Array.from(parent.children || []);
+                for (const sibling of siblings) {
+                  const siblingTxt = (sibling.innerText || '').trim();
+                  if (!siblingTxt || siblingTxt.length < 5 || siblingTxt.length > 400) continue;
+                  if (/^(me gusta|responder|compartir|\d+\s*(hace|hrs|horas))/i.test(siblingTxt)) continue;
 
-            processedSpans.add(span);
-            const container = span.closest('[role="article"], div[role="listitem"], section, article, .rq3m, .rx4zh9c');
-            if (container) {
-              const authorLinks = container.querySelectorAll('a[href*="facebook.com/"]');
-              for (const authorLink of authorLinks) {
-                const url = authorLink.href;
-                if (!url || /posts|photo/.test(url)) continue;
-                const name = (authorLink.innerText || '').replace(/\s+/g, ' ').trim();
-                if (name && name.length >= 2 && name.length <= 60) {
-                  const key = `${name.toLowerCase()}|${text.slice(0, 80)}`;
+                  const key = `${name.toLowerCase()}|${siblingTxt.slice(0, 80)}`;
                   if (!seenComm.has(key)) {
                     seenComm.add(key);
-                    comments.push({ author_name: name, profile_url: url, comment_text: text });
+                    comments.push({ author_name: name, profile_url: url, comment_text: siblingTxt });
                     break;
                   }
                 }
               }
-            }
-            if (comments.length > 0) break;
-          }
-        }
 
-        // Estrategia 4: Búsqueda directa de perfiles en sidebar
-        if (commentStats.blocks === 0) {
-          const profileLinks = document.querySelectorAll('[role="feed"] a[href*="facebook.com/"]', '.rx4zh9c a[href*="facebook.com/"]');
-          for (const link of profileLinks) {
-            const name = (link.innerText || '').trim();
-            const url = link.href;
-            if (!name || name.length < 2 || name.length > 60) continue;
-            if (/^(me gusta|responder|compartir|agregar|seguir|cerrar|todos|like|love|care|haha|wow|sad|angry)$/i.test(name)) continue;
-
-            const parent = link.closest('div');
-            if (parent) {
-              const textNodes = [];
-              for (const child of parent.childNodes) {
-                if (child.nodeType === Node.TEXT_NODE && child.textContent.trim()) {
-                  textNodes.push(child.textContent.trim());
-                }
-              }
-              for (const span of parent.querySelectorAll('span')) {
-                const t = span.innerText.trim();
-                if (t && t !== name && t.length >= 5 && t.length <= 400) {
-                  if (!/^(me gusta|responder|compartir|\d+\s*(hace|hrs|horas))/i.test(t)) {
-                    const key = `${name.toLowerCase()}|${t.slice(0, 80)}`;
-                    if (!seenComm.has(key)) {
-                      seenComm.add(key);
-                      comments.push({ author_name: name, profile_url: url, comment_text: t });
-                      break;
-                    }
-                  }
-                }
-              }
-              if (comments.length > 0) break;
-            }
-          }
-        }
-
-        // Estrategia 5: Búsqueda en sidebar de Reels sin abrir diálogo
-        if (commentStats.blocks === 0) {
-          const reelSidebarSelectors = [
-            'div[role="feed"]',
-            '[data-testid="fbReactionsView"]',
-            '.rx4zh9c',
-            '.rq3m',
-            'section',
-            'div[aria-label="Reels"]',
-          ];
-
-          for (const sel of reelSidebarSelectors) {
-            const containers = document.querySelectorAll(sel);
-            if (containers.length === 0) continue;
-
-            for (const container of containers) {
-              const links = container.querySelectorAll('a[href*="facebook.com/"]:not([href*="/posts/"]):not([href*="/photo"]):not([href*="/video/"]):not([href*="?"])');
-              for (const link of links) {
-                const name = (link.innerText || '').trim();
-                const url = link.href;
-                if (!name || name.length < 2 || name.length > 60) continue;
-                if (/^(me gusta|me encanta|me va bien|wow|aha|llame atención|responder|compartir|agregar|seguir|cerrar|todos|like|love|care|haha|wow|sad|angry|ha ha)/i.test(name)) continue;
-
-                const parent = link.closest('div, article, section');
-                if (!parent) continue;
-
-                const siblingText = parent.querySelector(':scope > span, :scope > div > span, :scope > span[dir="auto"]');
-                if (siblingText) {
-                  const txt = (siblingText.innerText || '').trim();
-                  if (txt && txt.length >= 5 && txt.length <= 400) {
-                    const isActionText = /^(me gusta|responder|compartir|\d+\s*(hace|hrs|horas|días|dias|seg|min|ayer|just now|ver más|ver traducción|hide))/i;
-                    if (!isActionText.test(txt)) {
-                      const key = `${name.toLowerCase()}|${txt.slice(0, 80)}`;
-                      if (!seenComm.has(key)) {
-                        seenComm.add(key);
-                        comments.push({ author_name: name, profile_url: url, comment_text: txt });
-                        break;
-                      }
-                    }
-                  }
-                }
-              }
               if (comments.length > 0) break;
             }
             if (comments.length > 0) break;
+          }
+          if (comments.length > 0) break;
+        }
+
+        // Estrategia 2: Búsqueda por texto de comentario directamente
+        if (comments.length === 0) {
+          const allTextNodes = document.createTreeWalker(
+            document.body,
+            NodeFilter.SHOW_TEXT,
+            {
+              acceptNode: function(node) {
+                const txt = node.textContent.trim();
+                if (!txt || txt.length < 10 || txt.length > 300) return NodeFilter.FILTER_REJECT;
+                const parent = node.parentElement;
+                if (!parent) return NodeFilter.FILTER_REJECT;
+                // Verificar que tiene un enlace de perfil cercano
+                const closestLink = parent.closest('a[href*="facebook.com/"]') || parent.querySelector('a[href*="facebook.com/"]');
+                if (!closestLink) return NodeFilter.FILTER_REJECT;
+                return NodeFilter.FILTER_ACCEPT;
+              }
+            }
+          );
+
+          let node;
+          while ((node = allTextNodes.nextNode())) {
+            const txt = node.textContent.trim();
+            const parent = node.parentElement;
+            const closestLink = parent.closest('a[href*="facebook.com/"]') || parent.querySelector('a[href*="facebook.com/"]');
+            if (closestLink) {
+              const name = (closestLink.innerText || '').trim();
+              const url = closestLink.href;
+              if (!name || name.length < 2 || name.length > 80) continue;
+              if (/^(me gusta|me encanta|responder|compartir|like|love|care|haha|wow|sad|angry)/i.test(name)) continue;
+
+              const key = `${name.toLowerCase()}|${txt.slice(0, 80)}`;
+              if (!seenComm.has(key)) {
+                seenComm.add(key);
+                comments.push({ author_name: name, profile_url: url, comment_text: txt });
+                if (comments.length >= 5) break;
+              }
+            }
           }
         }
 
