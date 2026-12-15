@@ -556,6 +556,15 @@ window.__gameaCapturePostData = async function () {
     }
   }
 
+  // Establecer diagnósticos comunes para ambas plataformas
+  if (!isTikTok) {
+    diagnostic.commentBlocksWithAuthor = diagnostic.commentBlocksWithAuthor || 0;
+  } else {
+    diagnostic.commentBlocks = comments.length;
+    diagnostic.commentBlocksWithAuthor = comments.length;
+  }
+  diagnostic.sampleLinks = linkSamples.slice(0, 4);
+
   return {
     post_url: href,
     post_title: document.title || `Publicación ${platform}`,

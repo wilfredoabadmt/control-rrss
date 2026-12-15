@@ -144,21 +144,25 @@ captureBtn.addEventListener('click', async () => {
       ? body.reactions_matched === 0
         ? ` (se detectaron ${result.reactions.length} reacciones, pero ninguna coincide con el padrón)`
         : ''
-      : ` (sin reacciones${d.platform === 'FACEBOOK' ? ` - diálogo ${d.reactionDialogOpen ? 'abierto' : 'cerrado'}, ${d.reactionLinks} enlaces, ${d.dialogs} diálogos` : ''})`;
+      : ` (sin reacciones${d.platform === 'FACEBOOK' ? ` - diálogo ${d.reactionDialogOpen ? 'abierto' : 'cerrado'}, ${d.reactionLinks} enlaces, ${d.dialogs} diálogos` : d.platform === 'TIKTOK' ? '' : ''})`;
+
+    const diagInfo = `Diagnóstico: ${d.platform}, ${d.dialogs || 0} diálogos, ${d.reactionLinks || 0} enlaces de reacción, ${d.commentBlocks || 0} bloques de comentario`;
     showStatus(
-      `✅ Guardado: ${body.reactions_matched} funcionarios con reacción, ${body.comments_matched} con comentario y ${body.citizen_comments_saved} comentarios ciudadanos.${noReactionsHint}`,
+      `✅ Guardado: ${body.reactions_matched} funcionarios con reacción, ${body.comments_matched} con comentario y ${body.citizen_comments_saved} comentarios ciudadanos.${noReactionsHint} (${diagInfo})`,
       'ok'
     );
 
     // Log diagnóstico para depurar reels y casos sin reacciones
-    if (result.reactions.length === 0 && result.comments.length > 0) {
-      console.log('Captura sin reacciones:', {
-        platform: d.platform,
-        dialogs: d.dialogs,
-        reactionLinks: d.reactionLinks,
-        reactionDialogOpen: d.reactionDialogOpen,
-      });
-    }
+    console.log('Captura:', {
+      platform: d.platform,
+      reactions: result.reactions.length,
+      comments: result.comments.length,
+      dialogs: d.dialogs,
+      reactionLinks: d.reactionLinks,
+      reactionDialogOpen: d.reactionDialogOpen,
+      commentBlocks: d.commentBlocks,
+      sampleLinks: d.sampleLinks,
+    });
   } catch (err) {
     showStatus(`❌ ${err.message}`, 'err');
   } finally {
