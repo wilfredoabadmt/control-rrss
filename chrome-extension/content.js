@@ -26,7 +26,7 @@ window.__gameaCapturePostData = async function () {
   const comments = [];
   const seenReact = new Set();
   const seenComm = new Set();
-  const diagnostic = { platform };
+  const diagnostic = { platform, reactionDialogOpen: undefined, dialogs: 0 };
 
   try {
     // Facebook solo expone los NOMBRES de quienes reaccionaron dentro del diálogo;
@@ -241,25 +241,60 @@ window.__gameaCapturePostData = async function () {
     // Útil para reels donde el diálogo no funciona o cuando no se encontraron reacciones
     // Solo ejecutar si no se detectaron reacciones aún
     if (reactions.length === 0) {
+      diagnostic.fallbackStrategy = 'started';
       // Buscar todos los enlaces de perfiles visibles
-      const allProfileLinks = document.querySelectorAll('a[href*="facebook.com/"]:not([href*="posts"]):not([href*="/photo"]):not([href*="permalink.php"])');
-      for (const a of allProfileLinks) {
-        const name = (a.innerText || a.textContent || '').replace(/\s+/g, ' ').trim();
-        const url = a.href || '';
-        if (!name || name.length < 3 || name.length > 90) continue;
-        if (/^(me gusta|me encanta|responder|compartir|agregar|seguir|cerrar|todos)$/i.test(name)) continue;
-        if (!url || isPostLink(url)) continue;
+      const allProfileLinks = document.querySelectorAll('a[href*="facebook.com/"]:not([href*="posts"]):not([href*="/photo"]):not([href*="permalink.php"]):not([href*="?comment_id"]):not([href*="/permalink"])');
 
-        // Verificar si el link está cerca de indicadores visuales de reacción
-        const parent = a.closest('div');
-        if (parent) {
-          const hasReactionIcon = parent.querySelector('svg[aria-label*="reacci"], [aria-label*="reacci"], [class*="reaction"], [class*="like"]');
-          if (!hasReactionIcon) continue; // Solo aceptar si hay indicio visual de reacción
+      // También buscar en elementos que contengan avatares o nombres de usuarios
+      const avatarAndNameSelectors = [
+        '[role="listitem"] a[href*="facebook.com/"]',
+        'div[role="listitem"] a[href*="facebook.com/"]',
+        '.rx4zh9c a[href*="facebook.com/"]:not([href*="permalink"])',
+        '[data-testid="fbReactionsView"] a[href*="facebook.com/"]',
+      ];
+
+      for (const sel of avatarAndNameSelectors) {
+        const links = document.querySelectorAll(sel);
+        for (const a of links) {
+          if (seenReact.has(`${(a.innerText || '').toLowerCase()}|${a.href}`)) continue;
+
+          const name = (a.innerText || a.textContent || '').replace(/\s+/g, ' ').trim();
+          const url = a.href || '';
+          if (!name || name.length < 3 || name.length > 90) continue;
+          if (/^(me gusta|me encanta|responder|compartir|agregar|seguir|cerrar|todos)$/i.test(name)) continue;
+          if (!url || isPostLink(url)) continue;
+
+          const parent = a.closest('div');
+          if (parent) {
+            const hasReactionIcon = parent.querySelector('svg[aria-label*="reacci"], [aria-label*="reacci"], [class*="reaction"], [class*="like"], img, .rx4zh9c, .rq3m jq4m');
+            if (!hasReactionIcon) continue;
+
+            const key = `${name.toLowerCase()}|${url}`;
+            if (!seenReact.has(key)) {
+              seenReact.add(key);
+              reactions.push({ author_name: name, profile_url: url, reaction_type: 'LIKE' });
+              diagnostic.fallbackStrategy = `found-${reactions.length}`;
+            }
+          }
+        }
+        if (reactions.length > 0) break;
+      }
+
+      // Fallback adicional: buscar enlaces sin filtro de icono
+      if (reactions.length === 0) {
+        for (const a of allProfileLinks) {
+          const name = (a.innerText || a.textContent || '').replace(/\s+/g, ' ').trim();
+          const url = a.href || '';
+          if (!name || name.length < 3 || name.length > 90) continue;
+          if (/^(me gusta|me encanta|responder|compartir|agregar|seguir|cerrar|todos)$/i.test(name)) continue;
+          if (!url || isPostLink(url)) continue;
 
           const key = `${name.toLowerCase()}|${url}`;
           if (!seenReact.has(key)) {
             seenReact.add(key);
             reactions.push({ author_name: name, profile_url: url, reaction_type: 'LIKE' });
+            diagnostic.fallbackStrategy = `found-${reactions.length}`;
+            break;
           }
         }
       }
