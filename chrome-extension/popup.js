@@ -88,8 +88,9 @@ captureBtn.addEventListener('click', async () => {
       func: () => window.__gameaCapturePostData(),
     });
 
+    const d = (result && result.diagnostic) || {};
+
     if (!result || (!result.reactions.length && !result.comments.length)) {
-      const d = (result && result.diagnostic) || {};
       const dialogState =
         d.platform === 'FACEBOOK'
           ? `, diálogo de reacciones ${d.reactionDialogOpen ? 'abierto' : 'no abierto'}`
