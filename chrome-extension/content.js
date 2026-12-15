@@ -63,9 +63,24 @@ window.__gameaCapturePostData = async function () {
       }
     }
 
-    // Estrategia 2: Para reels - buscar contenedores que muestren reacciones sin abrir diálogo
-    // Los reels pueden tener una vista horizontal de reacciones con avatares visibles
-    if (!best && !isTikTok && !isFacebookReel) {
+    // Estrategia 2: Buscar botones de reacción con íconos o texto de reacciones
+    // Esto funciona tanto para posts normales como para reels
+    if (!best) {
+      for (const btn of document.querySelectorAll('[role="button"], button, div[role="button"]')) {
+        const label = (btn.getAttribute('aria-label') || btn.getAttribute('title') || btn.textContent || '').trim().toLowerCase();
+        if (!/reacci[oó]n|reaction|like/i.test(label)) continue;
+        if (likeOnly.test(label)) continue;
+        if (!isVisible(btn)) continue;
+        // Priorizar botones que tengan iconos de reacción
+        if (btn.querySelector('svg') || btn.querySelector('svg')) {
+          best = btn;
+          break;
+        }
+      }
+    }
+
+    // Estrategia 3: Para posts/reels normales - buscar contenedores que muestren reacciones sin abrir diálogo
+    if (!best && !isTikTok) {
       // Buscar contenedores de reacciones que tengan elementos con nombres
       const reelReactionContainers = [
         '[role="feed"]',
@@ -138,35 +153,101 @@ window.__gameaCapturePostData = async function () {
     // Estrategia extra para reels de Facebook: buscar contenedores de reacciones visibles
     // Los reels muestran las reacciones en una barra lateral o en scroll horizontal
     if (isFacebookReel && reactions.length === 0) {
-      // Selectores comunes para reels de Facebook
-      const reelSelectors = [
-        '[role="feed"]',
-        '[data-testid="fbReactionsView"]',
-        '[class*="reaction"] [class*="item"]',
-        'div[role="list"]',
-      ].join(', ');
+      // En reels, las reacciones pueden estar en diferentes lugares:
+      // 1. En un sidebar lateral con avatares visibles
+      // 2. En un contenedor debajo del video con scroll horizontal
+      // 3. En la barra superior con botones de reacción que al hacer click muestran usuarios
 
-      const reelContainers = document.querySelectorAll(reelSelectors);
-      for (const container of reelContainers) {
-        const nameLinks = container.querySelectorAll('a[href*="facebook.com/"]:not([href*="posts"]):not([href*="/photo"]):not([href*="watch"]):not([href*="?comment_id"])');
-        for (const a of nameLinks) {
-          const name = (a.innerText || '').replace(/\s+/g, ' ').trim();
+      // Buscar todos los contenedores que podrían contener reacciones
+      const possibleContainers = [
+        'section', '[role="feed"]', '[data-testid="fbReactionsView"]',
+        '[class*="reaction"]', '[class*="Reactions"]', '[data-testid="reaction-"]',
+        'header[role="banner"]', '[aria-label*="reacci"]', '[aria-label*="reaction"]',
+      ];
+
+      for (const sel of possibleContainers) {
+        const container = document.querySelector(sel);
+        if (!container) continue;
+
+        // Buscar enlaces de perfiles (no posts) dentro del contenedor
+        const potentialLinks = container.querySelectorAll('a[href*="facebook.com/"]:not([href*="posts"]):not([href*="/photo"]):not([href*="/watch"]):not([href*="?comment_id"]):not([href*="permalink"])');
+        for (const a of potentialLinks) {
+          const name = (a.innerText || a.textContent || '').replace(/\s+/g, ' ').trim();
           const url = a.href || '';
           if (!name || name.length < 3 || name.length > 90) continue;
           if (/^(me gusta|me encanta|responder|compartir|agregar|seguir|cerrar|todos)$/i.test(name)) continue;
           if (!url || isPostLink(url)) continue;
 
-          const row = a.closest('div[role="listitem"], div') || a.parentElement;
-          const img = row ? row.querySelector('img[alt], [aria-label]') : null;
-          const rType = inferReactionType(img ? (img.getAttribute('aria-label') || img.getAttribute('alt') || '') : '');
+          const row = a.closest('div[role="listitem"], div, li') || a.parentElement;
+          const img = row ? row.querySelector('img[alt], [aria-label], img') : null;
+          const rType = inferReactionType(img ? (img.getAttribute('aria-label') || img.getAttribute('alt') || img.getAttribute('title') || '') : '');
           const key = `${name.toLowerCase()}|${url}`;
           if (!seenReact.has(key)) {
             seenReact.add(key);
             reactions.push({ author_name: name, profile_url: url, reaction_type: rType });
           }
         }
+        if (reactions.length > 0) break;
       }
-      diagnostic.reactionDialogOpen = false; // En reels, las reacciones están visibles sin abrir diálogo
+
+      // Si aún no hay reacciones, intentar hacer scroll horizontal/buscar más
+      if (reactions.length === 0) {
+        const scrollables = document.querySelectorAll('[role="feed"], [class*="scrollable"], [class*="horizontal"]');
+        for (const sc of scrollables) {
+          for (let i = 0; i < 3; i++) {
+            sc.scrollLeft = sc.scrollLeft + (sc.scrollWidth || 0) / 3;
+            await sleep(300);
+
+            // Buscar nombres después del scroll
+            const afterScroll = sc.querySelectorAll('a[href*="facebook.com/"]:not([href*="posts"]):not([href*="/photo"])');
+            for (const a of afterScroll) {
+              const name = (a.innerText || a.textContent || '').replace(/\s+/g, ' ').trim();
+              const url = a.href || '';
+              if (!name || name.length < 3 || name.length > 90) continue;
+              if (/^(me gusta|me encanta|responder|compartir|agregar|seguir|cerrar|todos)$/i.test(name)) continue;
+              if (!url || isPostLink(url)) continue;
+
+              const key = `${name.toLowerCase()}|${url}`;
+              if (!seenReact.has(key)) {
+                seenReact.add(key);
+                reactions.push({ author_name: name, profile_url: url, reaction_type: 'LIKE' });
+              }
+            }
+            if (reactions.length > 0) break;
+          }
+          if (reactions.length > 0) break;
+        }
+      }
+
+      diagnostic.reactionDialogOpen = false;
+      diagnostic.reactionLinks = reactions.length;
+    }
+
+    // Estrategia de respaldo: si no se pudo abrir diálogo ni encontrar reacciones,
+    // buscar enlaces de perfiles en toda la página (útil para reels donde el diálogo no funciona)
+    if (!diagnostic.reactionDialogOpen && reactions.length === 0) {
+      // Buscar todos los enlaces de perfiles visibles
+      const allProfileLinks = document.querySelectorAll('a[href*="facebook.com/"]:not([href*="posts"]):not([href*="/photo"]):not([href*="permalink.php"])');
+      for (const a of allProfileLinks) {
+        const name = (a.innerText || a.textContent || '').replace(/\s+/g, ' ').trim();
+        const url = a.href || '';
+        if (!name || name.length < 3 || name.length > 90) continue;
+        if (/^(me gusta|me encanta|responder|compartir|agregar|seguir|cerrar|todos)$/i.test(name)) continue;
+        if (!url || isPostLink(url)) continue;
+
+        // Verificar si el link está cerca de indicadores visuales de reacción
+        const parent = a.closest('div');
+        if (parent) {
+          const hasReactionIcon = parent.querySelector('svg[aria-label*="reacci"], [aria-label*="reacci"], [class*="reaction"], [class*="like"]');
+          if (!hasReactionIcon) continue; // Solo aceptar si hay indicio visual de reacción
+
+          const key = `${name.toLowerCase()}|${url}`;
+          if (!seenReact.has(key)) {
+            seenReact.add(key);
+            reactions.push({ author_name: name, profile_url: url, reaction_type: 'LIKE' });
+          }
+        }
+      }
       diagnostic.reactionLinks = reactions.length;
     }
 
