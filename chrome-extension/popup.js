@@ -93,7 +93,7 @@ captureBtn.addEventListener('click', async () => {
       const detail =
         `Diagnóstico: ${d.platform || 'desconocido'}, ${d.dialogs || 0} diálogos, ` +
         `${d.reactionLinks || 0} reacciones y ${d.commentBlocks || 0} bloques de comentarios ` +
-        `(${d.commentBlocksWithAuthor || 0} con autor).`;
+        `(${d.commentBlocksWithAuthor || 0} con autor, diálogo de reacciones ${d.reactionDialogOpen ? 'abierto' : 'no abierto'}).`;
       const sample =
         !d.commentBlocksWithAuthor && Array.isArray(d.sampleLinks) && d.sampleLinks.length
           ? ` Enlaces vistos: ${d.sampleLinks.slice(0, 2).join(' | ')}`
@@ -136,7 +136,9 @@ captureBtn.addEventListener('click', async () => {
     }
 
     const noReactionsHint = result.reactions.length
-      ? ''
+      ? body.reactions_matched === 0
+        ? ` (se detectaron ${result.reactions.length} reacciones, pero ninguna coincide con el padrón)`
+        : ''
       : ' (sin reacciones: abre el diálogo de reacciones para capturarlas)';
     showStatus(
       `✅ Guardado: ${body.reactions_matched} funcionarios con reacción, ${body.comments_matched} con comentario y ${body.citizen_comments_saved} comentarios ciudadanos.${noReactionsHint}`,

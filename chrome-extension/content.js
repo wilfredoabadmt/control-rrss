@@ -26,7 +26,59 @@ window.__gameaCapturePostData = async function () {
   const seenComm = new Set();
   const diagnostic = { platform };
 
+  // Facebook solo expone los NOMBRES de quienes reaccionaron dentro del diálogo;
+  // la barra lateral únicamente muestra conteos. Si el diálogo no está abierto,
+  // se intenta abrir haciendo clic en el resumen de reacciones (nunca en "Me gusta").
+  async function openReactionDialogIfNeeded() {
+    const dialogHasReactions = (dlg) =>
+      /reacci[oó]n|reaction/i.test(
+        `${dlg.getAttribute('aria-label') || ''} ${dlg.innerText || ''}`
+      );
+
+    const openDialogs = Array.from(document.querySelectorAll('[role="dialog"]'));
+    if (openDialogs.some(dialogHasReactions)) return true;
+
+    const likeOnly =
+      /^(me gusta|like|me encanta|love|me importa|care|me divierte|haha|me asombra|wow|me entristece|sad|me enoja|angry|responder|reply|compartir|share|comentar|comment|enviar|send)$/i;
+    const isVisible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+
+    let best = null;
+    let bestScore = 0;
+    for (const el of document.querySelectorAll('[aria-label]')) {
+      const al = (el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+      if (!/reacci[oó]n|reaction/i.test(al)) continue;
+      if (likeOnly.test(al) || !isVisible(el) || el.closest('a')) continue;
+      let s = 4;
+      if (el.getAttribute('role') === 'button') s += 3;
+      if (el.getAttribute('tabindex') === '0') s += 1;
+      if (/\d|ver|see|qui[eé]n|who|personas|people/i.test(al)) s += 2;
+      if (s > bestScore) {
+        best = el;
+        bestScore = s;
+      }
+    }
+    if (!best) return false;
+
+    const before = openDialogs.length;
+    try {
+      best.click();
+    } catch (_) {
+      try {
+        best.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+      } catch (_) {}
+    }
+
+    for (let i = 0; i < 8; i++) {
+      await sleep(400);
+      const dialogsNow = Array.from(document.querySelectorAll('[role="dialog"]'));
+      if (dialogsNow.length > before || dialogsNow.some(dialogHasReactions)) return true;
+    }
+    return false;
+  }
+
   if (!isTikTok) {
+    diagnostic.reactionDialogOpen = await openReactionDialogIfNeeded();
+
     // 1. Si hay un modal abierto (dialog de reacciones en Facebook), hacer auto-scroll breve para cargar la lista
     const dialogs = Array.from(document.querySelectorAll('[role="dialog"]'));
     for (const dlg of dialogs) {
@@ -45,7 +97,9 @@ window.__gameaCapturePostData = async function () {
     // así que además de los dialogs se revisan los contenedores rotulados como reacciones.
     const reactionScopes = new Set(dialogs);
     document
-      .querySelectorAll('[aria-label*="eacciones"], [aria-label*="eactions"]')
+      .querySelectorAll(
+        '[aria-label*="eacciones"], [aria-label*="eactions"], [aria-label*="reactions"], [aria-label*="Reactions"]'
+      )
       .forEach((el) => {
         if (!el.closest('[role="article"]')) reactionScopes.add(el);
       });
