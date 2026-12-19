@@ -157,6 +157,31 @@ async def test_employee_transfer_and_history_audit(async_db, mock_admin):
     assert "Transferencia" in h_entry.change_reason
 
 
+def test_format_employee_response_handles_blank_names(mock_admin):
+    """Regresión: funcionarios importados con last_name vacío no deben romper el listado (IndexError -> 500)."""
+    from datetime import datetime, timezone
+
+    from modules.employees.models import Employee
+    from modules.employees.router import _format_employee_response
+
+    now = datetime.now(timezone.utc)
+    emp = Employee(
+        employee_id="GAMEA-BLANK-001",
+        document_number_encrypted="encrypted",
+        document_hash="hash",
+        first_name="   ",
+        last_name="",
+        status=EmployeeStatus.ACTIVE.value,
+        created_at=now,
+        updated_at=now,
+    )
+
+    response = _format_employee_response(emp, mock_admin)
+    assert response.email == "funcionario.funcionario@elalto.gob.bo"
+    assert response.document_number == "••••••"
+    assert response.is_active is True
+
+
 @pytest.mark.asyncio
 async def test_employee_deactivation_soft_delete(async_db, mock_admin):
     """

@@ -87,9 +87,10 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
 
   // Filtros
   const [search, setSearch] = useState('');
-  const [filterDireccion, setFilterDireccion] = useState<string>(
-    user?.assigned_direction ? user.assigned_direction.replace(/alcaldesa/gi, 'Alcalde') : 'ALL'
-  );
+  const defaultDirectionFilter = user?.assigned_direction
+    ? user.assigned_direction.replace(/alcaldesa/gi, 'Alcalde')
+    : 'ALL';
+  const [filterDireccion, setFilterDireccion] = useState<string>(defaultDirectionFilter);
   const [filterStatus, setFilterStatus] = useState<string>('ALL'); // ALL | ACTIVE | INACTIVE
   const [filterSocial, setFilterSocial] = useState<string>('ALL'); // ALL | HAS_FB | HAS_TT | BOTH | NONE
 
@@ -177,10 +178,17 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
         setEmployees([]);
         setTotal(0);
       }
-    } catch (err) {
+    } catch (err: any) {
+      const rawDetail = err?.response?.data?.detail;
+      const errorMsg = Array.isArray(rawDetail)
+        ? rawDetail.map((d: any) => d?.msg || JSON.stringify(d)).join('; ')
+        : rawDetail || err?.message || 'Error al cargar funcionarios.';
+      const correlationId = err?.response?.data?.correlation_id || err?.response?.headers?.['x-correlation-id'];
       console.error('Error al cargar funcionarios desde PostgreSQL:', err);
-      setEmployees([]);
-      setTotal(0);
+      setFeedback({
+        type: 'error',
+        text: `No se pudo cargar el padrón de personal: ${errorMsg}${correlationId ? ` (ID de error: ${correlationId})` : ''}`,
+      });
     } finally {
       setLoading(false);
     }
@@ -1044,10 +1052,10 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
 
           <button
             onClick={() => {
-              setSearch('');
-              setFilterDireccion(user?.assigned_unit ? (user.assigned_direction?.replace(/alcaldesa/gi, 'Alcalde') || 'ALL') : 'ALL');
-              setFilterStatus('ALL');
-              setFilterSocial('ALL');
+                            setSearch('');
+                            setFilterDireccion(defaultDirectionFilter);
+                            setFilterStatus('ALL');
+                            setFilterSocial('ALL');
               fetchEmployees();
             }}
             title="Restablecer filtros"
@@ -1336,7 +1344,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
                         <button
                           onClick={() => {
                             setSearch('');
-                            setFilterDireccion(user?.assigned_unit ? (user.assigned_direction?.replace(/alcaldesa/gi, 'Alcalde') || 'ALL') : 'ALL');
+              setFilterDireccion(defaultDirectionFilter);
                             setFilterStatus('ALL');
                             setFilterSocial('ALL');
                           }}
