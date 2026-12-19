@@ -2358,7 +2358,7 @@ export const InteractionsPage: React.FC<InteractionsPageProps> = ({ onNavigate }
         </div>
 
         <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', minWidth: '950px' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
             <thead>
               <tr
                 style={{

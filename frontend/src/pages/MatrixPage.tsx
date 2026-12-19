@@ -206,7 +206,7 @@ export const MatrixPage: React.FC = () => {
           <div style={{ textAlign: 'center', padding: '40px', color: 'var(--text-muted)' }}>Cargando matriz...</div>
         ) : (
           <div style={{ overflowX: 'auto', paddingBottom: '12px' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', minWidth: '950px' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
               <thead>
                 <tr
                   style={{

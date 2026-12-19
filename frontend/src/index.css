@@ -353,11 +353,48 @@ body {
 
 .analytics-table {
   width: 100%;
-  min-width: 820px;
-  table-layout: fixed;
+  table-layout: auto;
   border-collapse: separate;
   border-spacing: 0;
   font-size: 0.78rem;
+}
+
+/* Responsive adjustments for tables - tablet and below */
+@media (max-width: 1023px) {
+  .analytics-table {
+    font-size: 0.7rem;
+  }
+
+  .analytics-table th {
+    padding: 8px 4px;
+    font-size: 0.7rem;
+  }
+
+  .analytics-table td {
+    padding: 8px 4px;
+  }
+}
+
+@media (max-width: 767px) {
+  .analytics-table {
+    font-size: 0.65rem;
+  }
+
+  .analytics-table th {
+    padding: 6px 3px;
+    font-size: 0.65rem;
+  }
+
+  .analytics-table td {
+    padding: 6px 3px;
+  }
+
+  /* Allow text wrapping on mobile for better fit */
+  .analytics-table th,
+  .analytics-table td {
+    white-space: normal;
+    word-break: break-word;
+  }
 }
 
 .analytics-table th {
@@ -683,7 +720,7 @@ html, body, #root {
 /* Utilidad Tablas Responsivas */
 .table-responsive {
   width: 100%;
-  overflow-x: auto;
+  overflow-x: visible;
   -webkit-overflow-scrolling: touch;
   position: relative;
 }
