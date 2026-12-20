@@ -118,20 +118,16 @@ class SocialPlatformType(StrEnum):
 
 class UserRole(StrEnum):
     """
-    Roles del sistema (6 roles simplificados).
-    - SUPER_ADMIN: Administrador del Sistema (control total).
-    - DIRECTOR: Director / Autoridad (supervisión ejecutiva, tablero MAE y reportes).
-    - COMMUNICATIONS_LEAD: Responsable de Comunicación (campañas, cuentas y publicaciones).
-    - ANALYST: Analista de Monitoreo (operación, extracción y verificación).
-    - AUDITOR: Auditor (fiscalización en solo lectura).
-    - VIEWER: Consulta (tablero de analítica en solo lectura).
+    Roles del sistema (4 roles simplificados).
+    - SUPER_ADMIN: Administrador del Sistema (control total sobre usuarios, seguridad y configuración).
+    - DIRECTOR: Director / Autoridad (supervisión ejecutiva, tablero MAE, reportes, funcionarios y auditoría en solo lectura).
+    - COMMUNICATIONS_LEAD: Responsable de Comunicación (campañas, cuentas oficiales, publicaciones y usuarios).
+    - ANALYST: Analista de Monitoreo (operación, extracción de datos, verificaciones y funcionarios).
     """
     SUPER_ADMIN = "SUPER_ADMIN"
     DIRECTOR = "DIRECTOR"
     COMMUNICATIONS_LEAD = "COMMUNICATIONS_LEAD"
     ANALYST = "ANALYST"
-    AUDITOR = "AUDITOR"
-    VIEWER = "VIEWER"
 
 
 class AuditAction(StrEnum):

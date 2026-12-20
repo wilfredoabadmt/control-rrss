@@ -96,8 +96,6 @@ export const USER_ROLE_LABELS: Record<string, string> = {
   DIRECTOR: 'Director / Autoridad',
   COMMUNICATIONS_LEAD: 'Responsable de Comunicación',
   ANALYST: 'Analista de Monitoreo',
-  AUDITOR: 'Auditor',
-  VIEWER: 'Consulta',
 };
 
 export const AUDIT_ACTION_LABELS: Record<string, string> = {

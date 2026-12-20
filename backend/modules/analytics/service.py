@@ -5,6 +5,8 @@ Soporta filtrado jerárquico tridimensional: Secretaría -> Dirección -> Unidad
 """
 
 import io
+import json
+import os
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -56,49 +58,116 @@ REACTION_METADATA: dict[str, dict[str, str]] = {
     "SHARE": {"label": "Compartidos", "color": "#6366f1"},
 }
 
-# Estructura jerárquica canónica del GAMEA (Secretaría -> Direcciones -> Unidades)
-ORGANIGRAMA_HIERARCHY: list[dict[str, Any]] = [
-    {
-        "secretaria": "Despacho Alcalde",
-        "direcciones": {
-            "Dirección de Comunicación": [
-                "Unidad de Prensa",
-                "Unidad de Imagen Corporativa",
-                "Unidad de Comunicación Digital",
-                "Prensa",
-                "Post Producción",
-                "Post Produccion",
-                "Dicom",
-                "Comunicacion Digital",
-                "Comunicación Digital",
-                "Imagen Corporativo",
-                "Imagen Corporativa",
-                "Secretaría",
-                "Secretaria",
-                "Secretario",
-                "Dirección Central de Comunicación",
-            ],
-            "Dirección General de Asesoría Legal": [
-                "Unidad de Transparencia y Lucha Contra la Corrupción",
-                "Unidad de Normas Municipales y Asuntos Administrativos",
-                "Unidad de Asuntos Jurisdiccionales",
-                "Unidad de Defensa y Regularización de Bienes de Dominio Municipal",
-            ],
-            "Dirección de Planificación": [
-                "Unidad de Planificación Estratégica",
-                "Unidad de Programación de Operaciones",
-                "Unidad de Inversión Pública y Seguimiento",
-                "Unidad de Ordenamiento Territorial",
-            ],
-            "Despacho Central del Alcalde": [
-                "Unidad de Relaciones Públicas y Protocolo",
-                "Unidad Sumariante",
-                "Unidad de Auditoria Interna",
-                "Despacho Central del Alcalde",
-            ],
+# Ruta al archivo JSON de organigrama (usado como fuente canónica con fallback)
+_ORGANIGRAMA_JSON_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
+    "data", "organigrama.json"
+)
+
+
+def _load_organigrama_from_json() -> list[dict[str, Any]]:
+    """
+    Carga la jerarquía organizativa desde backend/data/organigrama.json.
+    Si el archivo no existe o falla, retorna una lista vacía (se usará fallback hardcodeado).
+    """
+    if not os.path.exists(_ORGANIGRAMA_JSON_PATH):
+        return []
+    try:
+        with open(_ORGANIGRAMA_JSON_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data.get("hierarchy", [])
+    except (json.JSONDecodeError, IOError, OSError):
+        return []
+
+
+def _merge_fuzzy_aliases(hierarchy: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """
+    Agrega aliases de coincidencia flexible a las unidades de Dirección de Comunicación.
+    Estos aliases permiten que nombres como 'Dicom', 'Comunicacion Digital' coincidan
+    con 'Dirección de Comunicación' mediante fuzzy matching en resolve_org_hierarchy().
+    """
+    dicom_unidades = [
+        "Prensa",
+        "Post Producción",
+        "Dicom",
+        "Comunicacion Digital",
+        "Comunicación Digital",
+        "Imagen Corporativo",
+        "Imagen Corporativa",
+        "Secretaría",
+        "Secretaria",
+        "Secretario",
+        "Dirección Central de Comunicación",
+    ]
+
+    for sec_item in hierarchy:
+        direcciones = sec_item.get("direcciones", {})
+        if "Dirección de Comunicación" in direcciones:
+            direcciones["Dirección de Comunicación"].extend(
+                [u for u in dicom_unidades if u not in direcciones["Dirección de Comunicación"]]
+            )
+
+    return hierarchy
+
+
+# Carga preferente desde JSON, con fallback hardcodeado para garantizar disponibilidad
+_ORGANIGRAMA_HIERARCHY_RAW: list[dict[str, Any]] = _load_organigrama_from_json()
+
+if _ORGANIGRAMA_HIERARCHY_RAW:
+    # Si el JSON se cargó exitosamente, transformar su estructura y agregar aliases
+    _hierarchy_transformed = [
+        {
+            "secretaria": sec["secretaria"],
+            "direcciones": sec.get("direcciones", {}),
+        }
+        for sec in _ORGANIGRAMA_HIERARCHY_RAW
+    ]
+    ORGANIGRAMA_HIERARCHY: list[dict[str, Any]] = _merge_fuzzy_aliases(_hierarchy_transformed)
+else:
+    # Fallback hardcodeado (último recurso) - incluye todas las secretarías y direcciones
+    # con aliases de coincidencia flexibles para Dirección de Comunicación
+    ORGANIGRAMA_HIERARCHY: list[dict[str, Any]] = [
+        {
+            "secretaria": "Despacho Alcalde",
+            "direcciones": {
+                "Dirección de Comunicación": [
+                    "Unidad de Prensa",
+                    "Unidad de Imagen Corporativa",
+                    "Unidad de Comunicación Digital",
+                    "Prensa",
+                    "Post Producción",
+                    "Post Produccion",
+                    "Dicom",
+                    "Comunicacion Digital",
+                    "Comunicación Digital",
+                    "Imagen Corporativo",
+                    "Imagen Corporativa",
+                    "Secretaría",
+                    "Secretaria",
+                    "Secretario",
+                    "Dirección Central de Comunicación",
+                ],
+                "Dirección General de Asesoría Legal": [
+                    "Unidad de Transparencia y Lucha Contra la Corrupción",
+                    "Unidad de Normas Municipales y Asuntos Administrativos",
+                    "Unidad de Asuntos Jurisdiccionales",
+                    "Unidad de Defensa y Regularización de Bienes de Dominio Municipal",
+                ],
+                "Dirección de Planificación": [
+                    "Unidad de Planificación Estratégica",
+                    "Unidad de Programación de Operaciones",
+                    "Unidad de Inversión Pública y Seguimiento",
+                    "Unidad de Ordenamiento Territorial",
+                ],
+                "Despacho Central del Alcalde": [
+                    "Unidad de Relaciones Públicas y Protocolo",
+                    "Unidad Sumariante",
+                    "Unidad de Auditoria Interna",
+                    "Despacho Central del Alcalde",
+                ],
+            },
         },
-    },
-    {
+        {
         "secretaria": "Secretaría Municipal de Gestión Institucional",
         "direcciones": {
             "Dirección de Atención Ciudadana": [

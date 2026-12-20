@@ -218,31 +218,31 @@ async def test_privilege_escalation_blocked_for_unauthorized_roles(
     """
     from core.security.auth import get_current_user
 
-    # Crear rol VIEWER
-    viewer_role = Role(
-        name=UserRole.VIEWER.value,
-        description="Solo lectura",
+    # Crear rol ANALYST
+    analyst_role = Role(
+        name=UserRole.ANALYST.value,
+        description="Analista operativo",
         is_system=True,
     )
-    async_db.add(viewer_role)
+    async_db.add(analyst_role)
     await async_db.flush()
 
-    viewer_user = User(
-        email="viewer@elalto.gob.bo",
-        full_name="Usuario Observador",
+    analyst_user = User(
+        email="analista.permisos@elalto.gob.bo",
+        full_name="Usuario Analista",
         password_hash="mockhash",
         is_active=True,
     )
-    viewer_user.roles.append(viewer_role)
-    async_db.add(viewer_user)
+    analyst_user.roles.append(analyst_role)
+    async_db.add(analyst_user)
     await async_db.commit()
 
     app.dependency_overrides[get_async_db] = lambda: async_db
-    app.dependency_overrides[get_current_user] = lambda: viewer_user
+    app.dependency_overrides[get_current_user] = lambda: analyst_user
 
     try:
         with TestClient(app) as client:
-            # 1. Intentar acceder a pistas de auditoría (solo SUPER_ADMIN y AUDITOR)
+            # 1. Intentar acceder a pistas de auditoría (solo SUPER_ADMIN y DIRECTOR)
             res_audit = client.get("/api/v1/audit/events")
             assert res_audit.status_code == 403
 

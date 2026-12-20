@@ -1,6 +1,6 @@
 """
 Seed de Roles y Permisos — GAMEA Social Monitor
-Principio XVII: Catálogo simplificado de 6 roles del sistema
+Principio XVII: Catálogo simplificado de 4 roles del sistema
 """
 
 
@@ -12,32 +12,38 @@ from sqlalchemy.ext.asyncio import AsyncSession
 CONSTITUTIONAL_ROLES = [
     {
         "name": UserRole.SUPER_ADMIN.value,
-        "description": "Administrador del Sistema: control total sobre usuarios, conectores, seguridad y configuración",
+        "description": (
+            "Administrador del Sistema: control total de la plataforma. Administra usuarios, roles, "
+            "conectores, seguridad, configuración institucional y auditoría; supervisa todos los módulos "
+            "operativos y ejecutivos sin restricción de espacio organizacional."
+        ),
         "is_system": True,
     },
     {
         "name": UserRole.DIRECTOR.value,
-        "description": "Director / Autoridad: consulta el tablero ejecutivo y de decisiones (MAE), reportes y funcionarios",
+        "description": (
+            "Director / Autoridad: supervisión ejecutiva y estratégica. Consulta el tablero MAE y el "
+            "operativo, genera reportes, revisa funcionarios en solo lectura y fiscaliza la auditoría "
+            "inmutable (lectura y exportación); no administra usuarios ni modifica configuraciones."
+        ),
         "is_system": True,
     },
     {
         "name": UserRole.COMMUNICATIONS_LEAD.value,
-        "description": "Responsable de Comunicación: gestiona campañas, cuentas oficiales, publicaciones y usuarios",
+        "description": (
+            "Responsable de Comunicación: planifica y gestiona campañas de monitoreo, cuentas oficiales "
+            "y publicaciones. Consulta tableros ejecutivos y operativos, genera reportes y coordina la "
+            "comunicación institucional; no administra configuración del sistema ni ejecuta verificaciones."
+        ),
         "is_system": True,
     },
     {
         "name": UserRole.ANALYST.value,
-        "description": "Analista de Monitoreo: opera el monitoreo, la extracción de datos, verificaciones y funcionarios",
-        "is_system": True,
-    },
-    {
-        "name": UserRole.AUDITOR.value,
-        "description": "Auditor: revisa en solo lectura la auditoría inmutable, reportes y funcionarios",
-        "is_system": True,
-    },
-    {
-        "name": UserRole.VIEWER.value,
-        "description": "Consulta: visualiza en solo lectura el tablero de analítica y cumplimiento",
+        "description": (
+            "Analista de Monitoreo: ejecuta la operación diaria de la plataforma. Gestiona publicaciones "
+            "y objetivos, realiza verificaciones manuales, consulta funcionarios y produce reportes e "
+            "información de los tableros ejecutivo y operativo; sin acceso administrativo total."
+        ),
         "is_system": True,
     },
 ]
@@ -46,6 +52,8 @@ CONSTITUTIONAL_ROLES = [
 LEGACY_ROLE_MIGRATIONS: dict[str, str] = {
     "MAE": UserRole.DIRECTOR.value,
     "OPERATOR": UserRole.ANALYST.value,
+    "AUDITOR": UserRole.DIRECTOR.value,
+    "VIEWER": UserRole.DIRECTOR.value,
 }
 
 INITIAL_PERMISSIONS = [
@@ -83,6 +91,8 @@ ROLE_DEFAULT_PERMISSIONS: dict[str, list[str]] = {
         "reports:generate",
         "publications:read",
         "employees:read",
+        "audit:read",
+        "audit:export",
     ],
     UserRole.COMMUNICATIONS_LEAD.value: [
         "campaigns:manage",
@@ -101,17 +111,6 @@ ROLE_DEFAULT_PERMISSIONS: dict[str, list[str]] = {
         "dashboard:view_operational",
         "reports:generate",
         "employees:read",
-    ],
-    UserRole.AUDITOR.value: [
-        "audit:read",
-        "audit:export",
-        "dashboard:view_executive",
-        "reports:generate",
-        "publications:read",
-        "employees:read",
-    ],
-    UserRole.VIEWER.value: [
-        "dashboard:view_executive",
     ],
 }
 

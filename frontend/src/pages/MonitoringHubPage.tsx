@@ -1824,203 +1824,6 @@ export const MonitoringHubPage: React.FC = () => {
             })}
           </div>
 
-          {/* PESTAÑA 4: Historial de Capturas */}
-          {activeTab === 'capture_history' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-              <div
-                className="glass-panel"
-                style={{
-                  padding: '16px 20px',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  flexWrap: 'wrap',
-                  gap: '12px',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--text-muted)' }}>
-                  <Filter size={16} />
-                  <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>Filtrar por origen:</span>
-                </div>
-
-                <select
-                  value={filterCaptureSource}
-                  onChange={(e) => setFilterCaptureSource(e.target.value)}
-                  style={{
-                    padding: '8px 12px',
-                    borderRadius: 'var(--radius-sm)',
-                    background: 'var(--bg-input)',
-                    border: '1px solid var(--border-subtle)',
-                    color: 'var(--text-main)',
-                    fontSize: '0.84rem',
-                  }}
-                >
-                  <option value="ALL">Todas las Orígenes</option>
-                  <option value="EXTENSION_AUTO_CAPTURE">Extensión Auto Captura</option>
-                  <option value="SCRAPER">Scraper Automático</option>
-                  <option value="MANUAL">Manual</option>
-                </select>
-              </div>
-
-              <div
-                className="glass-panel"
-                style={{
-                  padding: '20px',
-                  maxHeight: '600px',
-                  overflowY: 'auto',
-                  background: 'rgba(15, 23, 42, 0.5)',
-                  borderRadius: '8px',
-                }}
-              >
-                {isLoading ? (
-                  <div style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>
-                    <RefreshCw size={24} className="animate-spin" style={{ margin: '0 auto 10px auto' }} />
-                    <div style={{ fontSize: '0.85rem' }}>Cargando historial de capturas...</div>
-                  </div>
-                ) : captureHistory.length === 0 ? (
-                  <div style={{ padding: '30px', textAlign: 'center', color: 'var(--text-muted)' }}>
-                    <AlertCircle size={32} style={{ margin: '0 auto 10px auto', opacity: 0.5 }} />
-                    <div style={{ fontWeight: 600, fontSize: '1rem', color: 'var(--text-main)' }}>
-                      No hay registros de captura
-                    </div>
-                    <p style={{ fontSize: '0.85rem', marginTop: '6px' }}>
-                      No hay interacciones capturadas aún. Ejecute un monitoreo o capture interacciones desde la extensión.
-                    </p>
-                  </div>
-                ) : (
-                  <div style={{ overflowY: 'auto' }}>
-                    {captureHistory.map((item) => (
-                      <div
-                        key={item.id}
-                        style={{
-                          borderBottom: '1px solid var(--border-subtle)',
-                          padding: '12px 0',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: '6px',
-                        }}
-                      >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
-                          <div style={{ flex: 1 }}>
-                            <div style={{ fontWeight: 700, color: '#fff', fontSize: '0.88rem' }}>
-                              {item.post_title || 'Publicación'}
-                            </div>
-                            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                              {new Date(item.captured_at).toLocaleString('es-ES')} • {item.platform_display || item.platform}
-                            </div>
-                            {item.post_url && (
-                              <a
-                                href={item.post_url}
-                                target="_blank"
-                                rel="noreferrer"
-                                style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', fontSize: '0.7rem', color: '#22d3ee', textDecoration: 'none', marginTop: '2px' }}
-                              >
-                                {item.post_url.replace(/^https?:\/\//, '')} <ExternalLink size={10} />
-                              </a>
-                            )}
-                          </div>
-                          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px', flexShrink: 0 }}>
-                            <span style={{ fontSize: '0.68rem', color: CAPTURE_SOURCE_META[item.capture_source]?.color || 'var(--text-muted)', fontWeight: 700 }}>
-                              {CAPTURE_SOURCE_META[item.capture_source]?.label || item.capture_source}
-                            </span>
-                            <span style={{ fontSize: '0.62rem', color: 'var(--text-faint)' }}>
-                              {item.capture_method}
-                            </span>
-                          </div>
-                        </div>
-
-                        <div style={{ display: 'flex', gap: '8px', marginTop: '4px', flexWrap: 'wrap' }}>
-                          <span
-                            title="Total de interacciones capturadas"
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '4px',
-                              padding: '3px 8px',
-                              borderRadius: '4px',
-                              background: 'rgba(59, 130, 246, 0.12)',
-                              color: '#60a5fa',
-                              fontSize: '0.65rem',
-                              fontWeight: 600,
-                            }}
-                          >
-                            <ThumbsUp size={10} /> Interacciones: {item.interaction_count}
-                          </span>
-                          <span
-                            title="Total de reacciones (LIKE)"
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '4px',
-                              padding: '3px 8px',
-                              borderRadius: '4px',
-                              background: 'rgba(147, 197, 253, 0.12)',
-                              color: '#93c5fd',
-                              fontSize: '0.65rem',
-                              fontWeight: 600,
-                            }}
-                          >
-                            <ThumbsUp size={10} /> Reacciones: {item.reaction_count}
-                          </span>
-                          <span
-                            title="Total de comentarios (COMMENT)"
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '4px',
-                              padding: '3px 8px',
-                              borderRadius: '4px',
-                              background: 'rgba(245, 158, 11, 0.12)',
-                              color: '#fbbf24',
-                              fontSize: '0.65rem',
-                              fontWeight: 600,
-                            }}
-                          >
-                            <MessageCircle size={10} /> Comentarios: {item.comment_count}
-                          </span>
-                          <span
-                            title="Funcionarios identificados y verificados en la captura"
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '4px',
-                              padding: '3px 8px',
-                              borderRadius: '4px',
-                              background: 'rgba(16, 185, 129, 0.12)',
-                              color: '#34d399',
-                              fontSize: '0.65rem',
-                              fontWeight: 600,
-                            }}
-                          >
-                            <UserCheck size={10} /> Funcionarios: {item.employee_matched_count}
-                          </span>
-                          {item.status !== 'COMPLETED' && (
-                            <span
-                              title="Estado del registro de captura"
-                              style={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '4px',
-                                padding: '3px 8px',
-                                borderRadius: '4px',
-                                background: item.status === 'RUNNING' ? 'rgba(59, 130, 246, 0.15)' : 'rgba(239, 68, 68, 0.15)',
-                                color: item.status === 'RUNNING' ? '#60a5fa' : '#f87171',
-                                fontSize: '0.65rem',
-                                fontWeight: 600,
-                              }}
-                            >
-                              {item.status}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
           {/* Resultado de prueba de conexión */}
           {testResult && (
             <div
@@ -2134,6 +1937,204 @@ export const MonitoringHubPage: React.FC = () => {
           )}
         </div>
       )}
+
+      {/* PESTAÑA 4: Historial de Capturas */}
+      {activeTab === 'capture_history' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+          <div
+            className="glass-panel"
+            style={{
+              padding: '16px 20px',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '12px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--text-muted)' }}>
+              <Filter size={16} />
+              <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>Filtrar por origen:</span>
+            </div>
+
+            <select
+              value={filterCaptureSource}
+              onChange={(e) => setFilterCaptureSource(e.target.value)}
+              style={{
+                padding: '8px 12px',
+                borderRadius: 'var(--radius-sm)',
+                background: 'var(--bg-input)',
+                border: '1px solid var(--border-subtle)',
+                color: 'var(--text-main)',
+                fontSize: '0.84rem',
+              }}
+            >
+              <option value="ALL">Todas las Orígenes</option>
+              <option value="EXTENSION_AUTO_CAPTURE">Extensión Auto Captura</option>
+              <option value="SCRAPER">Scraper Automático</option>
+              <option value="MANUAL">Manual</option>
+            </select>
+          </div>
+
+          <div
+            className="glass-panel"
+            style={{
+              padding: '20px',
+              maxHeight: '600px',
+              overflowY: 'auto',
+              background: 'rgba(15, 23, 42, 0.5)',
+              borderRadius: '8px',
+            }}
+          >
+            {isLoading ? (
+              <div style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>
+                <RefreshCw size={24} className="animate-spin" style={{ margin: '0 auto 10px auto' }} />
+                <div style={{ fontSize: '0.85rem' }}>Cargando historial de capturas...</div>
+              </div>
+            ) : captureHistory.length === 0 ? (
+              <div style={{ padding: '30px', textAlign: 'center', color: 'var(--text-muted)' }}>
+                <AlertCircle size={32} style={{ margin: '0 auto 10px auto', opacity: 0.5 }} />
+                <div style={{ fontWeight: 600, fontSize: '1rem', color: 'var(--text-main)' }}>
+                  No hay registros de captura
+                </div>
+                <p style={{ fontSize: '0.85rem', marginTop: '6px' }}>
+                  No hay interacciones capturadas aún. Ejecute un monitoreo o capture interacciones desde la extensión.
+                </p>
+              </div>
+            ) : (
+              <div style={{ overflowY: 'auto' }}>
+                {captureHistory.map((item) => (
+                  <div
+                    key={item.id}
+                    style={{
+                      borderBottom: '1px solid var(--border-subtle)',
+                      padding: '12px 0',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '6px',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+                      <div style={{ flex: 1 }}>
+                        <div style={{ fontWeight: 700, color: '#fff', fontSize: '0.88rem' }}>
+                          {item.post_title || 'Publicación'}
+                        </div>
+                        <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                          {new Date(item.captured_at).toLocaleString('es-ES')} • {item.platform}
+                        </div>
+                        {item.post_url && (
+                          <a
+                            href={item.post_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', fontSize: '0.7rem', color: '#22d3ee', textDecoration: 'none', marginTop: '2px' }}
+                          >
+                            {item.post_url.replace(/^https?:\/\//, '')} <ExternalLink size={10} />
+                          </a>
+                        )}
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px', flexShrink: 0 }}>
+                        <span style={{ fontSize: '0.68rem', color: CAPTURE_SOURCE_META[item.capture_source]?.color || 'var(--text-muted)', fontWeight: 700 }}>
+                          {CAPTURE_SOURCE_META[item.capture_source]?.label || item.capture_source}
+                        </span>
+                        <span style={{ fontSize: '0.62rem', color: 'var(--text-faint)' }}>
+                          {item.capture_method}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', gap: '8px', marginTop: '4px', flexWrap: 'wrap' }}>
+                      <span
+                        title="Total de interacciones capturadas"
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          padding: '3px 8px',
+                          borderRadius: '4px',
+                          background: 'rgba(59, 130, 246, 0.12)',
+                          color: '#60a5fa',
+                          fontSize: '0.65rem',
+                          fontWeight: 600,
+                        }}
+                      >
+                        <ThumbsUp size={10} /> Interacciones: {item.interaction_count}
+                      </span>
+                      <span
+                        title="Total de reacciones (LIKE)"
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          padding: '3px 8px',
+                          borderRadius: '4px',
+                          background: 'rgba(147, 197, 253, 0.12)',
+                          color: '#93c5fd',
+                          fontSize: '0.65rem',
+                          fontWeight: 600,
+                        }}
+                      >
+                        <ThumbsUp size={10} /> Reacciones: {item.reaction_count}
+                      </span>
+                      <span
+                        title="Total de comentarios (COMMENT)"
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          padding: '3px 8px',
+                          borderRadius: '4px',
+                          background: 'rgba(245, 158, 11, 0.12)',
+                          color: '#fbbf24',
+                          fontSize: '0.65rem',
+                          fontWeight: 600,
+                        }}
+                      >
+                        <MessageCircle size={10} /> Comentarios: {item.comment_count}
+                      </span>
+                      <span
+                        title="Funcionarios identificados y verificados en la captura"
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          padding: '3px 8px',
+                          borderRadius: '4px',
+                          background: 'rgba(16, 185, 129, 0.12)',
+                          color: '#34d399',
+                          fontSize: '0.65rem',
+                          fontWeight: 600,
+                        }}
+                      >
+                        <UserCheck size={10} /> Funcionarios: {item.employee_matched_count}
+                      </span>
+                      {item.status !== 'COMPLETED' && (
+                        <span
+                          title="Estado del registro de captura"
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            padding: '3px 8px',
+                            borderRadius: '4px',
+                            background: item.status === 'RUNNING' ? 'rgba(59, 130, 246, 0.15)' : 'rgba(239, 68, 68, 0.15)',
+                            color: item.status === 'RUNNING' ? '#60a5fa' : '#f87171',
+                            fontSize: '0.65rem',
+                            fontWeight: 600,
+                          }}
+                        >
+                          {item.status}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
 
       {/* --------------------------------------------------------------------- */}
       {/* MODAL: Adicionar Persona a Monitorear                                */}

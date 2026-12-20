@@ -64,8 +64,6 @@ export enum UserRole {
   DIRECTOR = 'DIRECTOR',
   COMMUNICATIONS_LEAD = 'COMMUNICATIONS_LEAD',
   ANALYST = 'ANALYST',
-  AUDITOR = 'AUDITOR',
-  VIEWER = 'VIEWER',
 }
 
 export enum SocialPlatformType {

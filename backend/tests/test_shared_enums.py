@@ -51,18 +51,16 @@ def test_sync_job_status_has_exact_ten_canonical_states():
     assert actual_states == expected_states
 
 
-def test_user_roles_has_exact_six_simplified_roles():
-    """Catálogo simplificado: 6 roles de acceso del sistema."""
+def test_user_roles_has_exact_four_simplified_roles():
+    """Catálogo simplificado: 4 roles de acceso del sistema."""
     expected_roles = {
         "SUPER_ADMIN",
-        "AUDITOR",
         "DIRECTOR",
         "COMMUNICATIONS_LEAD",
         "ANALYST",
-        "VIEWER",
     }
     actual_roles = {e.value for e in UserRole}
-    assert len(UserRole) == 6
+    assert len(UserRole) == 4
     assert actual_roles == expected_roles
 
 

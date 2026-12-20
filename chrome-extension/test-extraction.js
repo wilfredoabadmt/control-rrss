@@ -21,6 +21,8 @@ const STRONG_REACTION_SUMMARY =
 const REACTION_SUMMARY_LABEL_ROOT =
   /^(todas las reacciones|reacciones|reactions|all reactions|personas que reaccionaron|people who reacted|qui[eé]n reaccion[oó]|who reacted|ver (?:las |todas las |m[áa]s )?reacciones|see (?:all |more )?reactions|ver qui[eé]n reaccion[oó]|reacciones de esta publicaci[oó]n)/i;
 
+const reactionSummaryPattern = /(reacciones?|people who reacted|personas que reaccionaron|les gusta esto|like this|qui[eé]n reaccion[oó])|(\d[\d.,\s]*(?:mil|millones?|k|m|b)?\s*(reacciones?|likes|personas?))|(?:a\s+)?\d[\d.,\s]*(?:mil|millones?|k|m)?\s*(?:personas?\s+)?(?:les gusta|me gusta|me encanta|me asombra|me divierte|me enoja))/i;
+
 // Test: Detección de texto de reacciones
 console.log('=== Test de detección de texto de reacciones ===\n');
 
@@ -67,14 +69,67 @@ for (const tc of labelCases) {
   console.log(`  ${result ? '✅' : '❌'} "${tc.text}" - ${tc.desc}: ${result}`);
 }
 
-// Patrón adicional para detección de "X reacciones"
-// Incluye variantes como "A X personas les gusta esto", "Ver quién reaccionó", "Reacciones", etc.
-const reactionSummaryPattern = /(reacciones?|people who reacted|personas que reaccionaron|les gusta esto|like this|qui[eé]n reaccion[oó])|(\d[\d.,\s]*(?:mil|millones?|k|m|b)?\s*(reacciones?|likes|personas?))|(?:a\s+)?\d[\d.,\s]*(?:mil|millones?|k|m)?\s*(?:personas?\s+)?(?:les gusta|me gusta|me encanta|me asombra|me divierte|me enoja))/i;
-
 console.log('\nTest reactionSummaryPattern (nuevo):');
 for (const tc of testCases.slice(0, 5)) {
   const result = reactionSummaryPattern.test(tc.text);
   console.log(`  ${result ? '✅' : '❌'} "${tc.text}" - ${tc.desc}: ${result}`);
+}
+
+console.log('\n=== Test de extracción de nombres ===');
+
+// Simular la función chooseNameFromRow
+function cleanPersonName(raw) {
+  let s = cleanText(raw);
+  if (!s) return '';
+  s = s.replace(
+    /\s*[·•|]\s*(seguir|siguiendo|agregar.*|añadir.*|amigo.*|amiga.*|top fan|fan destacado|autor|author|administrador|admin|te sigue|follow back|ver perfil|ver publicaci[oó]n|solicitud enviada|pendiente)\s*$/i,
+    ''
+  );
+  s = s.replace(
+    /\s+(seguir|siguiendo|agregar amigo|añadir amigo|agregar a amigos|top fan|fan destacado|autor|author|administrador|admin|te sigue|follow back|ver perfil|ver publicaci[oó]n|solicitud enviada|pendiente)\s*$/i,
+    ''
+  );
+  s = s.replace(/\s*\((?:autor|author|admin|administrador|top fan|fan destacado)\)\s*$/i, '');
+  return cleanText(s);
+}
+
+function isNoiseText(txt) {
+  const s = cleanText(txt);
+  if (!s) return true;
+  if (s.length < 2 || s.length > 90) return true;
+  if (/^[\d\s.,:·•+\-]+$/.test(s)) return true;
+  if (/^(ver (m[áa]s|traducci[óo]n|respuestas|comentarios)|see (more|translation|replies|comments))$/i.test(s)) {
+    return true;
+  }
+  if (/^[·•\s]+$/.test(s)) return true;
+  return false;
+}
+
+function isMetadataText(txt) {
+  const s = cleanText(txt);
+  if (!s) return true;
+  return /\b(amigos? en com[úu]n|mutual friends?|seguidores|followers|reaccion[oó]|reacted|reaction|coment[oó]|commented|comparti[oó]|shared|respondi[oó]|replied|follow|siguiendo|seguir|agregar amigo|añadir amigo|agregar a amigos|solicitud enviada|ver perfil|view profile)\b/i.test(s);
+}
+
+// Test cases from test-reactions.html
+const nameTestCases = [
+  { text: 'Juan Pérez', desc: 'Nombre completo español' },
+  { text: 'María González', desc: ' Nombre con acentos' },
+  { text: 'Carlos López', desc: 'Nombre simple' },
+  { text: 'Ana Martínez - Me asombra', desc: 'Nombre con texto de reacción' },
+  { text: 'Luis Rodríguez - Me enoja', desc: 'Nombre con reacción enojada' },
+  { text: 'Jorge Mario de la Vega', desc: 'Nombre compuesto' },
+  { text: 'Me gusta', desc: 'Solo acción (debería ser ruido)' },
+  { text: '123 reacciones', desc: 'Texto de resumen (debería ser ruido)' },
+];
+
+console.log('\nTest cleanPersonName + isNoiseText/isMetadataText:');
+for (const tc of nameTestCases) {
+  const cleaned = cleanPersonName(tc.text);
+  const isNoise = isNoiseText(cleaned);
+  const isMeta = isMetadataText(cleaned);
+  const hasLetters = /\p{L}/u.test(cleaned);
+  console.log(`  "${tc.text}" → "${cleaned}" - Noise: ${isNoise}, Metadata: ${isMeta}, HasLetters: ${hasLetters}`);
 }
 
 console.log('\n=== Test completado ===');

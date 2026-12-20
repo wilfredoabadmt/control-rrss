@@ -437,7 +437,7 @@ class EmployeeService:
     def has_global_visibility(current_user: User | None) -> bool:
         """
         Verifica si un usuario tiene visibilidad institucional global sobre todas las
-        direcciones y unidades (Administrador del Sistema, rol Consulta o workspace GLOBAL sin unidad asignada).
+        direcciones y unidades (Administrador del Sistema o workspace GLOBAL sin unidad asignada).
         Si el usuario tiene una unidad asignada (assigned_unit o workspace_type == "UNIT") o dirección asignada,
         prevalece estrictamente el confinamiento a su espacio organizacional asignado.
         """
@@ -461,10 +461,6 @@ class EmployeeService:
             return True
 
         if ws_type == "GLOBAL":
-            return True
-
-        user_roles = {r.name for r in current_user.roles} if getattr(current_user, "roles", None) else set()
-        if UserRole.VIEWER.value in user_roles and not user_unit and not user_dir:
             return True
 
         return False

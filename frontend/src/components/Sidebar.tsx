@@ -60,7 +60,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
         UserRole.DIRECTOR,
         UserRole.COMMUNICATIONS_LEAD,
         UserRole.ANALYST,
-        UserRole.AUDITOR,
       ],
     },
     {
@@ -72,8 +71,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
         UserRole.DIRECTOR,
         UserRole.COMMUNICATIONS_LEAD,
         UserRole.ANALYST,
-        UserRole.AUDITOR,
-        UserRole.VIEWER,
       ],
     },
     {
@@ -98,7 +95,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id: 'reports',
       label: 'Reportes Oficiales',
       icon: FileSpreadsheet,
-      roles: [UserRole.SUPER_ADMIN, UserRole.AUDITOR, UserRole.DIRECTOR, UserRole.COMMUNICATIONS_LEAD, UserRole.ANALYST],
+      roles: [UserRole.SUPER_ADMIN, UserRole.DIRECTOR, UserRole.COMMUNICATIONS_LEAD, UserRole.ANALYST],
     },
     {
       id: 'admin',
@@ -110,7 +107,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id: 'audit',
       label: 'Historial de Actividad',
       icon: ShieldAlert,
-      roles: [UserRole.SUPER_ADMIN, UserRole.AUDITOR],
+      roles: [UserRole.SUPER_ADMIN, UserRole.DIRECTOR],
     },
   ];
 

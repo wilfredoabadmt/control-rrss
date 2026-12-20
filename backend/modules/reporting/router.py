@@ -79,7 +79,6 @@ async def list_report_executions(
     current_user: User = Depends(
         require_roles(
             UserRole.SUPER_ADMIN,
-            UserRole.AUDITOR,
             UserRole.COMMUNICATIONS_LEAD,
             UserRole.ANALYST,
             UserRole.DIRECTOR,

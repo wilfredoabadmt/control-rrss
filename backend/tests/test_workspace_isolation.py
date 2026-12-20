@@ -277,24 +277,24 @@ async def test_workspace_importer_isolation_and_no_collision(
 @pytest.mark.asyncio
 async def test_autonomous_users_full_independence_and_superadmin_oversight(async_db):
     """
-    Verifica que cada usuario con panel individual/autónomo (incluso con roles como Auditor o Líder)
+    Verifica que cada usuario con panel individual/autónomo (incluso con roles como Director o Analyst)
     es 100% independiente:
     - Lo que sube Usuario 1 NO aparece en la cuenta de Usuario 2.
     - Usuario 2 NO puede eliminar los funcionarios de Usuario 1.
     - Únicamente el Super Administrador Global puede ver las listas completas de todos los usuarios y direcciones.
     """
-    role_auditor = Role(id=uuid.uuid4(), name=UserRole.AUDITOR.value, description="Auditor")
+    role_director = Role(id=uuid.uuid4(), name=UserRole.DIRECTOR.value, description="Director")
     role_super = Role(id=uuid.uuid4(), name=UserRole.SUPER_ADMIN.value, description="Super Admin")
 
     user_jose = User(
         id=uuid.uuid4(),
         email="jose@elalto.gob.bo",
-        full_name="Jose Auditor",
+        full_name="Jose Director",
         password_hash="hash",
         workspace_type="AUTONOMOUS",
         assigned_direction=None,
         assigned_unit=None,
-        roles=[role_auditor],
+        roles=[role_director],
     )
 
     user_wilfredo = User(
@@ -419,9 +419,9 @@ async def test_autonomous_users_full_independence_and_superadmin_oversight(async
 
 
 @pytest.mark.asyncio
-async def test_unit_user_with_viewer_role_is_strictly_confined_to_assigned_unit(async_db):
+async def test_unit_user_with_director_role_is_strictly_confined_to_assigned_unit(async_db):
     """
-    Verifica que un usuario asignado a una unidad (incluso si posee roles como VIEWER o ANALYST)
+    Verifica que un usuario asignado a una unidad (incluso si posee roles como DIRECTOR o ANALYST)
     quede estrictamente confinado a su unidad asignada:
     - has_global_visibility es False (no se desborda a visibilidad global).
     - Solo ve personas pertenecientes a su unidad asignada.
@@ -429,10 +429,10 @@ async def test_unit_user_with_viewer_role_is_strictly_confined_to_assigned_unit(
     - Intentos de transferir a otra unidad son bloqueados.
     - No ve personas de otras unidades creadas por otros usuarios.
     """
-    role_viewer = Role(id=uuid.uuid4(), name=UserRole.VIEWER.value, description="Visor")
+    role_director = Role(id=uuid.uuid4(), name=UserRole.DIRECTOR.value, description="Director")
     role_operator = Role(id=uuid.uuid4(), name=UserRole.ANALYST.value, description="Operador")
 
-    # Usuario de Prensa (con rol VIEWER y ANALYST asignados simultáneamente)
+    # Usuario de Prensa (con rol DIRECTOR y ANALYST asignados simultáneamente)
     user_prensa = User(
         id=uuid.uuid4(),
         email="operador.prensa@elalto.gob.bo",
@@ -441,7 +441,7 @@ async def test_unit_user_with_viewer_role_is_strictly_confined_to_assigned_unit(
         workspace_type="UNIT",
         assigned_direction="Dirección de Comunicación",
         assigned_unit="Unidad de Prensa",
-        roles=[role_viewer, role_operator],
+        roles=[role_director, role_operator],
     )
 
     # Usuario de otra unidad: Unidad de Deportes
@@ -456,7 +456,7 @@ async def test_unit_user_with_viewer_role_is_strictly_confined_to_assigned_unit(
         roles=[role_operator],
     )
 
-    # 1. Verificar que no tiene visibilidad global a pesar del rol VIEWER
+    # 1. Verificar que no tiene visibilidad global a pesar del rol DIRECTOR
     assert EmployeeService.has_global_visibility(user_prensa) is False
 
     # 2. Deportes crea su funcionario

@@ -142,7 +142,6 @@ def _format_employee_response(emp: Employee, current_user: User) -> EmployeeResp
     user_roles = {r.name for r in current_user.roles}
     privileged_roles = {
         UserRole.SUPER_ADMIN.value,
-        UserRole.AUDITOR.value,
         UserRole.DIRECTOR.value,
         UserRole.COMMUNICATIONS_LEAD.value,
         UserRole.ANALYST.value,

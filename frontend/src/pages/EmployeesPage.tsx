@@ -1098,7 +1098,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
       </div>
 
       {/* Tabla de Funcionarios CRUD */}
-      <div className="glass-panel" style={{ overflowX: 'auto' }}>
+      <div className="glass-panel" style={{ overflowX: 'visible' }}>
         {/* Barra Informativa de Enumeración y Cantidad Total */}
         <div
           style={{

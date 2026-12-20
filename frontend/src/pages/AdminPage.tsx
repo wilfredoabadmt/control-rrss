@@ -71,14 +71,15 @@ export const ROLE_DEFINITIONS: RoleMeta[] = [
     color: '#c084fc',
     bg: 'rgba(192, 132, 252, 0.1)',
     border: 'rgba(192, 132, 252, 0.35)',
-    summary: 'Autoridad institucional: revisa resultados globales, el Tablero de Decisiones (MAE), reportes y funcionarios.',
+    summary: 'Autoridad institucional: supervisa resultados globales, el Tablero de Decisiones (MAE), reportes, funcionarios y la auditoría del sistema.',
     functions: [
       'Consulta el Tablero de Decisiones MAE y las métricas ejecutivas de todas las áreas.',
-      'Descarga reportes oficiales y revisa el avance de campañas.',
-      'Supervisa el padrón de funcionarios y movimientos organizacionales.',
+      'Descarga reportes oficiales y revisa el avance de campañas y publicaciones.',
+      'Supervisa el padrón de funcionarios y movimientos organizacionales en modo consulta.',
+      'Fiscaliza la auditoría inmutable: consulta la bitácora de actividad y exporta evidencias.',
       'Puede gestionar usuarios autorizados.',
     ],
-    restrictions: 'No modifica conexiones de redes sociales ni políticas de seguridad.',
+    restrictions: 'No crea ni modifica campañas, publicaciones, funcionarios, verificaciones, conexiones de redes sociales ni políticas de seguridad.',
   },
   {
     role: 'COMMUNICATIONS_LEAD',
@@ -94,12 +95,12 @@ export const ROLE_DEFINITIONS: RoleMeta[] = [
       'Revisa resultados de difusión y genera reportes.',
       'Puede gestionar usuarios autorizados.',
     ],
-    restrictions: 'No accede a la auditoría de seguridad ni a la configuración técnica de la plataforma.',
+    restrictions: 'No accede a la auditoría de seguridad, no ejecuta verificaciones ni modifica la configuración técnica del sistema.',
   },
   {
     role: 'ANALYST',
     name: 'Analista de Monitoreo',
-    level: 'Nivel 3 — Operación y análisis',
+    level: 'Nivel 4 — Operación y análisis',
     color: '#60a5fa',
     bg: 'rgba(96, 165, 250, 0.1)',
     border: 'rgba(96, 165, 250, 0.35)',
@@ -108,38 +109,9 @@ export const ROLE_DEFINITIONS: RoleMeta[] = [
       'Gestiona el monitoreo de publicaciones e interacciones y el pipeline de extracción de datos.',
       'Verifica actividades de funcionarios contra la nómina y cuentas registradas.',
       'Registra y clasifica evidencias cuando las redes sociales presentan restricciones.',
-      'Actualiza el padrón de funcionarios y genera reportes.',
+      'Consulta el padrón de funcionarios y genera reportes.',
     ],
-    restrictions: 'No elimina funcionarios ni modifica políticas de seguridad.',
-  },
-  {
-    role: 'AUDITOR',
-    name: 'Auditor',
-    level: 'Nivel 2 — Fiscalización',
-    color: '#34d399',
-    bg: 'rgba(52, 211, 153, 0.1)',
-    border: 'rgba(52, 211, 153, 0.35)',
-    summary: 'Fiscaliza la transparencia y la integridad de la información en modo solo lectura.',
-    functions: [
-      'Consulta la bitácora inmutable de actividad y exporta evidencias de auditoría.',
-      'Revisa reportes oficiales, publicaciones y el padrón de funcionarios.',
-      'Verifica la consistencia de transferencias y cambios de personal.',
-    ],
-    restrictions: 'Solo lectura: no puede crear, modificar ni eliminar registros.',
-  },
-  {
-    role: 'VIEWER',
-    name: 'Consulta',
-    level: 'Nivel 4 — Solo consulta',
-    color: '#94a3b8',
-    bg: 'rgba(148, 163, 184, 0.1)',
-    border: 'rgba(148, 163, 184, 0.35)',
-    summary: 'Acceso de solo lectura al Tablero Ejecutivo Estadístico.',
-    functions: [
-      'Visualiza métricas de participación por secretarías, direcciones y unidades.',
-      'Consulta gráficos de cumplimiento y series temporales.',
-    ],
-    restrictions: 'Sin acceso a Decisiones MAE, Publicaciones, Reportes, Padrón de Personal, Auditoría ni Configuración.',
+    restrictions: 'No administra usuarios ni configuración, no accede a la auditoría de seguridad y no modifica el padrón de funcionarios.',
   },
 ];
 
@@ -150,6 +122,7 @@ export const AdminPage: React.FC = () => {
   const [users, setUsers] = useState<UserAdminItem[]>([]);
 
   const [loading, setLoading] = useState(false);
+  const [usersNotice, setUsersNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [search, setSearch] = useState('');
 
   // Modales
@@ -203,11 +176,16 @@ export const AdminPage: React.FC = () => {
 
   const fetchUsers = async () => {
     setLoading(true);
+    setUsersNotice(null);
     try {
-      const res = await listUsersApi();
+      const res = await listUsersApi({ page: 1, page_size: 100 });
       setUsers(res.items || []);
-    } catch {
+    } catch (err: any) {
       setUsers([]);
+      setUsersNotice({
+        type: 'err',
+        text: err.response?.data?.detail || 'No se pudo cargar el listado de usuarios desde el servidor.',
+      });
     } finally {
       setLoading(false);
     }
@@ -309,6 +287,7 @@ export const AdminPage: React.FC = () => {
 
   const handleToggleActive = async (user: UserAdminItem) => {
     const nextStatus = !user.is_active;
+    setUsersNotice(null);
     try {
       if (nextStatus) {
         await updateUserApi(user.id, { is_active: true });
@@ -316,8 +295,15 @@ export const AdminPage: React.FC = () => {
         await deactivateUserApi(user.id);
       }
       setUsers(users.map((u) => (u.id === user.id ? { ...u, is_active: nextStatus } : u)));
-    } catch {
-      setUsers(users.map((u) => (u.id === user.id ? { ...u, is_active: nextStatus } : u)));
+      setUsersNotice({
+        type: 'ok',
+        text: `Usuario "${user.full_name}" ${nextStatus ? 'reactivado' : 'desactivado'} correctamente.`,
+      });
+    } catch (err: any) {
+      setUsersNotice({
+        type: 'err',
+        text: err.response?.data?.detail || 'No se pudo actualizar el estado del usuario en el servidor.',
+      });
     }
   };
 
@@ -495,6 +481,32 @@ export const AdminPage: React.FC = () => {
       {/* ========================================================================= */}
       {tab === 'users' && (
         <div>
+          {usersNotice && (
+            <div
+              style={{
+                marginBottom: '14px',
+                padding: '10px 14px',
+                borderRadius: 'var(--radius-sm)',
+                fontSize: '0.84rem',
+                background: usersNotice.type === 'ok' ? 'rgba(16, 185, 129, 0.14)' : 'rgba(244, 63, 94, 0.14)',
+                border: `1px solid ${usersNotice.type === 'ok' ? 'rgba(16, 185, 129, 0.4)' : 'rgba(244, 63, 94, 0.4)'}`,
+                color: usersNotice.type === 'ok' ? '#6ee7b7' : '#fda4af',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+              }}
+            >
+              <span>{usersNotice.text}</span>
+              <button
+                type="button"
+                onClick={() => setUsersNotice(null)}
+                style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer' }}
+                aria-label="Cerrar aviso"
+              >
+                <X size={15} />
+              </button>
+            </div>
+          )}
           {/* Top Actions & Search Bar */}
           <div
             style={{
@@ -995,6 +1007,54 @@ export const AdminPage: React.FC = () => {
                 </div>
               </div>
             ))}
+          </div>
+
+          <div className="glass-panel" style={{ padding: '22px', marginTop: '24px', overflowX: 'auto' }}>
+            <h4 style={{ fontSize: '1rem', fontWeight: 700, color: '#fff', marginBottom: '12px' }}>
+              Comparativa Rápida de Capacidades (4 Roles Únicos)
+            </h4>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem', minWidth: '640px' }}>
+              <thead>
+                <tr style={{ borderBottom: '1px solid var(--border-subtle)', color: 'var(--text-muted)', textAlign: 'left' }}>
+                  <th style={{ padding: '10px 12px' }}>Capacidad / Módulo</th>
+                  <th style={{ padding: '10px 12px', textAlign: 'center', color: '#38bdf8' }}>Administrador</th>
+                  <th style={{ padding: '10px 12px', textAlign: 'center', color: '#c084fc' }}>Director</th>
+                  <th style={{ padding: '10px 12px', textAlign: 'center', color: '#fbbf24' }}>Comunicación</th>
+                  <th style={{ padding: '10px 12px', textAlign: 'center', color: '#60a5fa' }}>Analista</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[
+                  ['Tablero Ejecutivo MAE y Operativo', '✓', '✓', '✓', '✓'],
+                  ['Generar y descargar reportes', '✓', '✓', '✓', '✓'],
+                  ['Consultar funcionarios y publicaciones', '✓', '✓', '✓', '✓'],
+                  ['Crear y gestionar campañas', '✓', '—', '✓', '—'],
+                  ['Gestionar publicaciones y monitoreo', '✓', '—', '✓', '✓'],
+                  ['Ejecutar verificaciones manuales', '✓', '—', '—', '✓'],
+                  ['Gestionar usuarios autorizados (CRUD)', '✓', '✓', '✓', '—'],
+                  ['Consultar y exportar auditoría inmutable', '✓', '✓', '—', '—'],
+                  ['Gestionar nómina (editar/importar)', '✓', '—', '—', '—'],
+                  ['Conectores API y políticas de seguridad', '✓', '—', '—', '—'],
+                ].map(([cap, sa, dir, com, ana]) => (
+                  <tr key={cap} style={{ borderBottom: '1px solid rgba(148,163,184,0.12)' }}>
+                    <td style={{ padding: '9px 12px', color: '#e2e8f0' }}>{cap}</td>
+                    {[sa, dir, com, ana].map((mark, idx) => (
+                      <td
+                        key={idx}
+                        style={{
+                          padding: '9px 12px',
+                          textAlign: 'center',
+                          fontWeight: 700,
+                          color: mark === '✓' ? '#34d399' : '#64748b',
+                        }}
+                      >
+                        {mark}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
       )}

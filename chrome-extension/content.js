@@ -1087,7 +1087,7 @@ window.__gameaCapturePostData = async function () {
     }
 
     // Respaldo: filas de reacción que no envuelven el nombre en un <a> con href de perfil.
-    // Pero ahora buscamos también enlaces de perfil en elementos hermanos.
+    // Buscar un enlace de perfil no procesado (uno por fila) para evitar duplicados.
     const rows = root.querySelectorAll(
       '[role="listitem"], [role="list"] > div, [role="list"] > li'
     );
@@ -1097,10 +1097,15 @@ window.__gameaCapturePostData = async function () {
       if (seenReactionElemSignature.get(row) === sig) continue;
       seenReactionElemSignature.set(row, sig);
 
-      // Buscar enlace de perfil dentro de la fila
-      const profileLinkInRow = Array.from(
+      // Buscar enlace de perfil dentro de la fila que no esté ya procesado
+      const allProfileLinksInRow = Array.from(
         row.querySelectorAll('a[href], [role="link"][href]')
-      ).find((a) => isFacebookProfileUrl(a.href || a.getAttribute('href') || ''));
+      ).filter((a) => isFacebookProfileUrl(a.href || a.getAttribute('href') || ''));
+
+      const profileLinkInRow = allProfileLinksInRow.find((a) => {
+        const linkSig = elementSignature(a);
+        return seenReactionElemSignature.get(a) !== linkSig;
+      });
 
       if (profileLinkInRow) {
         const name = chooseNameText(profileLinkInRow);

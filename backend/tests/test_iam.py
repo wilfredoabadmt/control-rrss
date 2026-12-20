@@ -68,7 +68,7 @@ def test_password_complexity_rules():
 def test_jwt_access_and_refresh_token_lifecycle():
     """Valida creación, decodificación y expiración de tokens JWT."""
     user_id = str(uuid.uuid4())
-    roles = [UserRole.SUPER_ADMIN.value, UserRole.AUDITOR.value]
+    roles = [UserRole.SUPER_ADMIN.value, UserRole.DIRECTOR.value]
     cid = "test-correlation-token-lifecycle"
 
     # Access Token

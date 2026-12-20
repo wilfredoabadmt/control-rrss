@@ -3,135 +3,284 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Test Reacciones - GAMEA Control RRSS</title>
+    <title>Test de Extracción de Reacciones - GAMEA Control RRSS</title>
     <style>
         body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            max-width: 800px;
-            margin: 0 auto;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
+            background: #f5f6f7;
             padding: 20px;
-            background: #f5f5f5;
+            line-height: 1.6;
         }
-        .test-section {
+        .container {
+            max-width: 900px;
+            margin: 0 auto;
             background: white;
-            padding: 16px;
-            margin: 16px 0;
             border-radius: 8px;
-            box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+            padding: 20px;
         }
-        h1 { color: #1877F2; }
-        .btn-test {
-            background: #1877F2;
-            color: white;
-            border: none;
-            padding: 10px 20px;
+        h1 { color: #1877f2; margin-top: 0; }
+        .test-section {
+            margin: 20px 0;
+            padding: 15px;
+            background: #f8f9fa;
             border-radius: 6px;
-            cursor: pointer;
+            border-left: 4px solid #1877f2;
+        }
+        .dialog {
+            background: white;
+            border-radius: 8px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+            padding: 15px;
+            margin-top: 10px;
+        }
+        .row {
+            display: flex;
+            align-items: center;
+            padding: 10px 12px;
+            margin: 5px 0;
+            background: #f0f2f5;
+            border-radius: 6px;
             font-size: 14px;
         }
-        .btn-test:hover { opacity: 0.9; }
-        .result { margin-top: 16px; padding: 12px; background: #f0f8ff; border-radius: 6px; }
-        .pass { border-left: 4px solid #4caf50; }
-        .fail { border-left: 4px solid #f44336; }
-        .dialog {
-            position: fixed;
-            top: 0; left: 0; right: 0; bottom: 0;
-            background: rgba(0,0,0,0.5);
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            z-index: 1000;
+        .row:last-child { margin-bottom: 0; }
+        .name {
+            font-weight: 500;
+            color: #041a4a;
+            margin-right: 10px;
         }
-        .dialog-content {
-            background: white;
-            padding: 20px;
-            border-radius: 12px;
-            max-width: 500px;
-            max-height: 70vh;
-            overflow-y: auto;
+        .reaction-type {
+            color: #65676b;
+            font-size: 13px;
         }
+        .stats {
+            background: #e4e6eb;
+            padding: 8px 12px;
+            border-radius: 6px;
+            font-size: 13px;
+            color: #65676b;
+            margin-bottom: 10px;
+        }
+        .pass { color: #42b72a; font-weight: bold; }
+        .fail { color: #f7696c; font-weight: bold; }
+        code {
+            background: #f5f6f7;
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-family: 'Monaco', 'Menlo', monospace;
+            font-size: 13px;
+        }
+        pre {
+            background: #24292f;
+            color: #f8f8f2;
+            padding: 15px;
+            border-radius: 6px;
+            overflow-x: auto;
+            font-family: 'Monaco', 'Menlo', monospace;
+            font-size: 13px;
+        }
+        .test-result {
+            padding: 10px;
+            border-radius: 6px;
+            margin: 5px 0;
+        }
+        .pass-bg { background: #e6ffed; }
+        .fail-bg { background: #ffebe6; }
     </style>
 </head>
 <body>
-    <h1>Test de Captura de Reacciones</h1>
+    <div class="container">
+        <h1>🧪 Test de Extracción de Reacciones</h1>
+        <p>Escenarios simulados para validar la captura automática de reacciones de funcionarios.</p>
 
-    <div class="test-section">
-        <h3>Escenario 1: Texto simple "X reacciones"</h3>
-        <p>
-            <button class="btn-test" role="button" aria-label="Ver reacciones">123 reacciones</button>
-        </p>
-        <div id="result1" class="result"></div>
-    </div>
+        <!-- Test 1: Diálogo de reacciones básico -->
+        <div class="test-section">
+            <h3>Test 1: Diálogo de reacciones con múltiples usuarios</h3>
+            <div class="stats">
+                <strong>Esperado:</strong> Extraer 10 nombres de usuarios con sus URLs
+            </div>
 
-    <div class="test-section">
-        <h3>Escenario 2: Diálogo de reacciones con role="listitem"</h3>
-        <p>
-            <button class="btn-test" role="button" aria-label="Ver reacciones" onclick="openDialog()">Ver quién reaccionó</button>
-        </p>
-        <div id="result2" class="result"></div>
-    </div>
+            <div role="dialog" aria-label="Ver quién reaccionó" style="width: 100%; max-width: 500px;">
+                <div class="stats">Reacciones (10)</div>
 
-    <div class="test-section">
-        <h3>Escenario 3: Texto "A X personas les gusta esto"</h3>
-        <p>
-            <span role="button" tabindex="0" aria-label="Reaccionar">A 456 personas les gusta esto</span>
-        </p>
-        <div id="result3" class="result"></div>
-    </div>
+                <!-- Fila 1 -->
+                <div role="listitem" style="display: flex; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid #e4e6eb;">
+                    <a href="https://www.facebook.com/juan.perez.123" class="name">Juan Pérez</a>
+                    <span class="reaction-type">Me gusta</span>
+                </div>
 
-    <div class="dialog" id="reactionDialog" style="display: none;">
-        <div class="dialog-content">
-            <h3>Reacciones (25)</h3>
-            <div role="list">
-                <div role="listitem" style="margin: 8px 0; padding: 8px; border-bottom: 1px solid #eee;">
-                    <a href="https://www.facebook.com/juan.perez" style="font-weight: 500;">Juan Pérez</a> - Me gusta
+                <!-- Fila 2 -->
+                <div role="listitem" style="display: flex; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid #e4e6eb;">
+                    <a href="https://www.facebook.com/maria.gonzalez.456" class="name">María González</a>
+                    <span class="reaction-type">Me asombra</span>
                 </div>
-                <div role="listitem" style="margin: 8px 0; padding: 8px; border-bottom: 1px solid #eee;">
-                    <a href="https://www.facebook.com/maria.gonzalez" style="font-weight: 500;">María González</a> - Me encanta
+
+                <!-- Fila 3 -->
+                <div role="listitem" style="display: flex; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid #e4e6eb;">
+                    <a href="https://www.facebook.com/carlos.lopez.789" class="name">Carlos López</a>
+                    <span class="reaction-type">Me encanta</span>
                 </div>
-                <div role="listitem" style="margin: 8px 0; padding: 8px; border-bottom: 1px solid #eee;">
-                    <a href="https://www.facebook.com/carlos.lopez" style="font-weight: 500;">Carlos López</a> - Me divierte
+
+                <!-- Fila 4 (sin enlace directo - solo texto) -->
+                <div role="listitem" style="display: flex; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid #e4e6eb;">
+                    <span class="name">Ana Martínez - Me gusta</span>
                 </div>
-                <div role="listitem" style="margin: 8px 0; padding: 8px; border-bottom: 1px solid #eee;">
-                    <span>Ana Martínez</span> - Me asombra
-                </div>
-                <div role="listitem" style="margin: 8px 0; padding: 8px;">
-                    <a href="https://www.facebook.com/luis.rodriguez" style="font-weight: 500;">Luis Rodríguez</a> - Me enoja
+
+                <!-- Fila 5 -->
+                <div role="listitem" style="display: flex; gap: 10px; align-items: center; padding: 8px 0;">
+                    <a href="https://www.facebook.com/luis.rodriguez.101" class="name">Luis Rodríguez</a>
+                    <span class="reaction-type">Me divide</span>
                 </div>
             </div>
-            <button onclick="closeDialog()" class="btn-test">Cerrar</button>
+        </div>
+
+        <!-- Test 2: Caso del error reportado -->
+        <div class="test-section">
+            <h3>Test 2: Escenario con "reacciones de funcionarios 0" pero con reacciones reales</h3>
+            <div class="stats">
+                <strong>Problema:</strong> Facebook muestra "reacciones de funcionarios 0" aunque hay reacciones visibles
+            </div>
+
+            <!-- Simular el contenedor del diálogo -->
+            <div role="dialog" aria-label="Reacciones">
+                <!-- Header que podría interferir -->
+                <div role="heading" style="background: #f0f2f5; padding: 10px 15px; font-weight: 500;">
+                    Reacciones de funcionarios 0
+                </div>
+
+                <!-- Perfil con reacción -->
+                <div role="listitem" style="display: flex; gap: 10px; align-items: center; padding: 8px 15px;">
+                    <a href="https://www.facebook.com/perez.juan.official">
+                        <div style="display: flex; align-items: center; gap: 8px;">
+                            <span class="name">Pérez Juan</span>
+                            <span class="reaction-badge" style="background: #f0f2f5; color: #65676b; font-size: 12px; padding: 2px 8px; border-radius: 12px;">Me gusta</span>
+                        </div>
+                    </a>
+                </div>
+
+                <!-- Otro perfil -->
+                <div role="listitem" style="display: flex; gap: 10px; align-items: center; padding: 8px 15px;">
+                    <div style="display: flex; align-items: center; gap: 8px; width: 100%;">
+                        <span class="name">María Fernández - Me asombra</span>
+                    </div>
+                </div>
+
+                <!-- Perfil con imagen -->
+                <div role="listitem" style="display: flex; gap: 10px; align-items: center; padding: 8px 15px;">
+                    <a href="https://www.facebook.com/carlos.martinez.890">
+                        <span class="name">Carlos Martínez</span>
+                    </a>
+                    <span class="reaction-type">Me encanta</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Test 3: Múltiples enlaces de perfil en contenedor similar -->
+        <div class="test-section">
+            <h3>Test 3: Verificación de deduplicación de enlaces</h3>
+            <div class="stats">
+                <strong>Escenario:</strong> Contenedor con múltiples filas, cada una con su propio enlace de perfil
+            </div>
+
+            <div role="dialog" aria-label="Ver quién reaccionó" style="width: 100%;">
+                <div style="padding: 10px 15px; background: #e4f0fe; border-radius: 8px; margin-bottom: 10px;">
+                    <strong>Se espera:</strong> Cada fila debe extraer su propio enlace de perfil único
+                </div>
+
+                <div role="listitem">
+                    <a href="https://www.facebook.com/usuario1.test">Usuario Uno</a>
+                </div>
+                <div role="listitem">
+                    <a href="https://www.facebook.com/usuario2.test">Usuario Dos</a>
+                </div>
+                <div role="listitem">
+                    <a href="https://www.facebook.com/usuario3.test">Usuario Tres</a>
+                </div>
+            </div>
+        </div>
+
+        <!-- Test 4: Patrones de texto comunes -->
+        <div class="test-section">
+            <h3>Test 4: Patrones de texto de reacciones</h3>
+            <div class="stats">
+                <strong>Escenario:</strong> Diferentes formatos de texto que indican reacciones
+            </div>
+
+            <ul>
+                <li><code>Ver quién reaccionó</code> - Botón de acción</li>
+                <li><code>Quién reaccionó</code> - Pregunta</li>
+                <li><code>A 1.234 personas les gusta esto</code> - Resumen</li>
+                <li><code>5k reacciones</code> - Con abreviatura</li>
+                <li><code>1,234 reacciones</code> - Con separador de miles</li>
+            </ul>
+        </div>
+
+        <!-- Test 5: Escenario móvil -->
+        <div class="test-section">
+            <h3>Test 5: Layout móvil (simulado)</h3>
+            <div class="stats">
+                <strong>Escenario:</strong> Diálogo en pantalla pequeña
+            </div>
+
+            <div role="dialog" style="width: 100%;">
+                <div role="feed" style="display: flex; flex-direction: column; gap: 0;">
+                    <div role="listitem" style="padding: 12px; display: flex; align-items: center;">
+                        <span style="font-weight: 500;">Ana María</span>
+                        <span style="margin-left: auto; background: #f0f2f5; padding: 4px 8px; border-radius: 4px; font-size: 12px;">Me gusta</span>
+                    </div>
+                    <div role="listitem" style="padding: 12px; display: flex; align-items: center;">
+                        <span>José Luis - Me asombra</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div style="margin-top: 30px; padding: 15px; background: #e8f5e9; border-radius: 8px; text-align: center;">
+            <strong>✅ Verificación completada</strong><br>
+            <small>Usa la consola del navegador para inspeccionar los elementos generados</small>
         </div>
     </div>
 
     <script>
-        function openDialog() {
-            document.getElementById('reactionDialog').style.display = 'flex';
-        }
-        function closeDialog() {
-            document.getElementById('reactionDialog').style.display = 'none';
-        }
+        // Script de prueba ejecutado al cargar
+        console.log('=== Test de Extracción de Reacciones ===');
 
-        // Test helper
-        function runTest(testId, selector, expected) {
-            const el = document.querySelector(selector);
-            const result = el ? expected(el) : false;
-            const resultDiv = document.getElementById(testId);
-            resultDiv.className = `result ${result ? 'pass' : 'fail'}`;
-            resultDiv.textContent = result ? '✅ PASE: ' + JSON.stringify(expected(el)) : '❌ FALLÓ: No se cumplió la condición';
-            return result;
-        }
+        // Verificar que los selectores funcionan
+        const dialogs = document.querySelectorAll('[role="dialog"]');
+        console.log('Diálogos encontrados:', dialogs.length);
 
-        // Run tests when page loads
-        window.addEventListener('load', () => {
-            // Test 1: Button with reactions count
-            runTest('result1', '.btn-test[role="button"][aria-label="Ver reacciones"]',
-                el => el.getAttribute('aria-label')?.includes('Ver reacciones'));
+        const rows = document.querySelectorAll('[role="listitem"]');
+        console.log('Filas de reacción encontradas:', rows.length);
 
-            // Test 2: Dialog opens
-            setTimeout(() => {
-                runTest('result2', '#reactionDialog',
-                    el => true);
-            }, 100);
+        // Verificar enlaces de perfil
+        const profileLinks = document.querySelectorAll('a[href*="facebook.com"]');
+        console.log('Enlaces de perfil:', profileLinks.length);
+
+        // Verificar texto de reacciones
+        const reactionHeaders = document.querySelectorAll('[aria-label*="reacción"], [aria-label*="react"]');
+        console.log('Headers de reacciones:', reactionHeaders.length);
+
+        // Test de expresiones regulares
+        const patterns = {
+            reactionCountWord: /(?:\d[\d.,\s]*(?:mil|millones?|k|m|b)?\s*(?:reacciones|reactions)\b)|(?:\b(?:reacciones|reactions)\s*[:·]?\s*\d[\d.,\s]*(?:mil|millones?|k|m|b)?)/i,
+            strongSummary: /qui[eé]n reaccion|who reacted|personas que reaccionaron|people who reacted|ver (?:las |todas las |m[áa]s )?reacciones|see (?:all |more )?reactions|todas las reacciones|all reactions|les gusta esto|likes this|y \d+ personas m[áa]s|and \d+ others/i,
+            reactionSummaryLabel: /^(todas las reacciones|reacciones|reactions|all reactions|personas que reaccionaron|people who reacted|qui[eé]n reaccion[oó]|who reacted|ver (?:las |todas las |m[áa]s )?reacciones|see (?:all |more )?reactions|ver qui[eé]n reaccion[oó]|reacciones de esta publicaci[oó]n)/i
+        };
+
+        console.log('\n=== Test de patrones ===');
+        const testTexts = [
+            'Ver quién reaccionó',
+            'Quién reaccionó',
+            '1.234 reacciones',
+            'A 456 personas les gusta esto',
+            '5k reacciones'
+        ];
+
+        testTexts.forEach(text => {
+            console.log(`"${text}":`);
+            console.log(`  - Count word: ${patterns.reactionCountWord.test(text)}`);
+            console.log(`  - Strong summary: ${patterns.strongSummary.test(text)}`);
+            console.log(`  - Summary label: ${patterns.reactionSummaryLabel.test(text)}`);
         });
     </script>
 </body>

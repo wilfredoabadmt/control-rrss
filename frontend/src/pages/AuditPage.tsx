@@ -26,7 +26,7 @@ export const AuditPage: React.FC = () => {
   const [exporting, setExporting] = useState(false);
   const [auditError, setAuditError] = useState<string | null>(null);
 
-  const isAuthorized = hasRole([UserRole.SUPER_ADMIN, UserRole.AUDITOR]);
+  const isAuthorized = hasRole([UserRole.SUPER_ADMIN, UserRole.DIRECTOR]);
 
   const fetchAuditEvents = async () => {
     setLoading(true);
@@ -85,7 +85,7 @@ export const AuditPage: React.FC = () => {
         </h2>
         <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', marginTop: '8px', lineHeight: 1.5 }}>
           La visualización de las pistas de auditoría inmutable está reservada exclusivamente para los roles
-          institucionales de <strong>AUDITOR</strong> y <strong>SUPER_ADMIN</strong> (Principio X).
+          institucionales de <strong>DIRECTOR</strong> y <strong>SUPER_ADMIN</strong> (Principio X).
         </p>
       </div>
     );
