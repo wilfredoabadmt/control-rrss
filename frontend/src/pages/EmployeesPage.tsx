@@ -1080,7 +1080,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
       </div>
 
       {/* Tabla de Funcionarios CRUD */}
-      <div className="glass-panel" style={{ overflow: 'hidden' }}>
+      <div className="glass-panel" style={{ overflowX: 'auto' }}>
         {/* Barra Informativa de Enumeración y Cantidad Total */}
         <div
           style={{
@@ -1228,7 +1228,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
         )}
 
         <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', tableLayout: 'fixed' }}>
             <thead>
               <tr
                 style={{
@@ -1269,11 +1269,11 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
                 >
                   N°
                 </th>
-                <th style={{ padding: '12px 16px', fontWeight: 600 }}>FUNCIONARIO</th>
-                <th style={{ padding: '12px 16px', fontWeight: 600 }}>UNIDAD</th>
-                <th style={{ padding: '12px 16px', fontWeight: 600 }}>DIRECCIÓN & CARGO</th>
-                <th style={{ padding: '12px 16px', fontWeight: 600 }}>CUENTA FACEBOOK</th>
-                <th style={{ padding: '12px 16px', fontWeight: 600 }}>CUENTA TIKTOK</th>
+                <th style={{ padding: '12px 16px', fontWeight: 600, minWidth: '220px', maxWidth: '220px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>FUNCIONARIO</th>
+                <th style={{ padding: '12px 16px', fontWeight: 600, minWidth: '160px', maxWidth: '160px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>UNIDAD</th>
+                <th style={{ padding: '12px 16px', fontWeight: 600, minWidth: '200px', maxWidth: '200px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>DIRECCIÓN & CARGO</th>
+                <th style={{ padding: '12px 16px', fontWeight: 600, minWidth: '150px', maxWidth: '150px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>CUENTA FACEBOOK</th>
+                <th style={{ padding: '12px 16px', fontWeight: 600, minWidth: '130px', maxWidth: '130px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>CUENTA TIKTOK</th>
                 <th style={{ padding: '12px 16px', fontWeight: 600, textAlign: 'center' }}>ESTADO</th>
                 <th style={{ padding: '12px 16px', textAlign: 'right', fontWeight: 600 }}>ACCIONES CRUD</th>
               </tr>
@@ -1426,7 +1426,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
                       </td>
 
                       {/* FUNCIONARIO (Nombres, Apellidos, CI y Correo) */}
-                      <td style={{ padding: '12px 16px' }}>
+                      <td style={{ padding: '12px 16px', minWidth: '220px', maxWidth: '220px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                         <div
                           style={{
@@ -1445,11 +1445,12 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
                             color: emp.is_active ? '#38bdf8' : '#f87171',
                             flexShrink: 0,
                           }}
+                          title={`${emp.first_name} ${emp.last_name}${emp.email ? ` - ${emp.email}` : ''}`}
                         >
                           {(emp.first_name || 'F')[0]}
                           {(emp.last_name || 'M')[0]}
                         </div>
-                        <div>
+                        <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                           <div style={{ fontWeight: '600', color: emp.is_active ? '#fff' : 'var(--text-muted)' }}>
                             {emp.first_name} {emp.last_name}
                           </div>
@@ -1461,6 +1462,9 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
                               gap: '8px',
                               alignItems: 'center',
                               marginTop: '2px',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
                             }}
                           >
                             {emp.id_document && (
@@ -1468,14 +1472,14 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
                                 <Lock size={10} /> {emp.id_document}
                               </span>
                             )}
-                            {emp.email && <span>• {emp.email}</span>}
+                            {emp.email && <span title={emp.email}>• {emp.email}</span>}
                           </div>
                         </div>
                       </div>
                     </td>
 
                     {/* UNIDAD */}
-                    <td style={{ padding: '12px 16px', color: '#e2e8f0', fontWeight: '500' }}>
+                    <td style={{ padding: '12px 16px', color: '#e2e8f0', fontWeight: '500', minWidth: '160px', maxWidth: '160px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                         <span
                           style={{
@@ -1487,12 +1491,14 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
                             flexShrink: 0,
                           }}
                         />
-                        <span>{emp.org_unit_name ? emp.org_unit_name.replace(/alcaldesa/gi, 'Alcalde') : 'Sin Unidad Asignada'}</span>
+                        <span title={emp.org_unit_name ? emp.org_unit_name.replace(/alcaldesa/gi, 'Alcalde') : 'Sin Unidad Asignada'}>
+                          {emp.org_unit_name ? emp.org_unit_name.replace(/alcaldesa/gi, 'Alcalde') : 'Sin Unidad Asignada'}
+                        </span>
                       </div>
                     </td>
 
                     {/* DIRECCIÓN & CARGO */}
-                    <td style={{ padding: '12px 16px' }}>
+                    <td style={{ padding: '12px 16px', minWidth: '200px', maxWidth: '200px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                       <div>
                         <span
                           style={{
@@ -1503,18 +1509,20 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
                             fontSize: '0.75rem',
                             color: '#cbd5e1',
                             display: 'inline-block',
+                            flexShrink: 0,
                           }}
+                          title={getEmployeeDirection(emp)}
                         >
                           {getEmployeeDirection(emp)}
                         </span>
-                        <div style={{ fontSize: '0.72rem', color: 'var(--text-faint)', marginTop: '3px' }}>
+                        <div style={{ fontSize: '0.72rem', color: 'var(--text-faint)', marginTop: '3px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                           {emp.position_title || 'Funcionario Municipal'}
                         </div>
                       </div>
                     </td>
 
                     {/* CUENTA FACEBOOK */}
-                    <td style={{ padding: '12px 16px' }}>
+                    <td style={{ padding: '12px 16px', minWidth: '150px', maxWidth: '150px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                       {emp.facebook_account ? (
                         <a
                           href={
@@ -1536,18 +1544,22 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
                             fontSize: '0.75rem',
                             textDecoration: 'none',
                             fontWeight: 500,
+                            flexShrink: 0,
                           }}
+                          title={emp.facebook_account}
                         >
                           <Facebook size={13} color="#1877f2" />
-                          <span>{emp.facebook_account.replace('facebook.com/', '').replace('https://', '')}</span>
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block', maxWidth: '80px' }}>
+                            {emp.facebook_account.replace('facebook.com/', '').replace('https://', '')}
+                          </span>
                         </a>
                       ) : (
-                        <span style={{ fontSize: '0.74rem', color: 'var(--text-faint)' }}>Sin Facebook</span>
+                        <span style={{ fontSize: '0.74rem', color: 'var(--text-faint)', flexShrink: 0 }}>Sin Facebook</span>
                       )}
                     </td>
 
                     {/* CUENTA TIKTOK */}
-                    <td style={{ padding: '12px 16px' }}>
+                    <td style={{ padding: '12px 16px', minWidth: '130px', maxWidth: '130px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                       {emp.tiktok_account ? (
                         <a
                           href={
@@ -1569,13 +1581,17 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
                             fontSize: '0.75rem',
                             textDecoration: 'none',
                             fontWeight: 500,
+                            flexShrink: 0,
                           }}
+                          title={emp.tiktok_account}
                         >
                           <TikTokIcon size={13} color="#f472b6" />
-                          <span>{emp.tiktok_account.startsWith('@') ? emp.tiktok_account : `@${emp.tiktok_account}`}</span>
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block', maxWidth: '70px' }}>
+                            {emp.tiktok_account.startsWith('@') ? emp.tiktok_account : `@${emp.tiktok_account}`}
+                          </span>
                         </a>
                       ) : (
-                        <span style={{ fontSize: '0.74rem', color: 'var(--text-faint)' }}>Sin TikTok</span>
+                        <span style={{ fontSize: '0.74rem', color: 'var(--text-faint)', flexShrink: 0 }}>Sin TikTok</span>
                       )}
                     </td>
 
