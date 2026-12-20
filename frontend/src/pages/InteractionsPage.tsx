@@ -49,6 +49,24 @@ type PublicationOption = {
   metaSyncedAt?: string | null;
 };
 
+/**
+ * Detecta la plataforma de una publicación a partir de su URL.
+ * Prioriza TikTok por su dominio específico, luego Facebook; por defecto Facebook.
+ */
+const detectPlatformFromUrl = (rawUrl: string): 'FACEBOOK' | 'TIKTOK' => {
+  try {
+    const url = new URL(rawUrl.trim().startsWith('http') ? rawUrl.trim() : `https://${rawUrl.trim()}`);
+    const host = url.hostname.toLowerCase();
+    if (host.includes('tiktok.com')) return 'TIKTOK';
+    if (host.includes('facebook.com') || host.includes('fb.watch') || host.includes('fb.com')) return 'FACEBOOK';
+    // TikTok también usa tiktok.com y enlaces app / vm.tiktok.com
+    if (host.includes('vm.tiktok.com') || host === 'tiktok.com') return 'TIKTOK';
+    return 'FACEBOOK';
+  } catch {
+    return 'FACEBOOK';
+  }
+};
+
 interface InteractionsPageProps {
   onNavigate?: (page: ActivePage) => void;
 }
@@ -287,17 +305,18 @@ export const InteractionsPage: React.FC<InteractionsPageProps> = ({ onNavigate }
     }
   };
 
-  // Importar post pegando URL directo
+  // Importar post pegando URL directo (detecta plataforma desde la URL: Facebook o TikTok)
   const handleImportByUrl = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!inputUrl.trim()) return;
     setSubmittingUrl(true);
     setModalError(null);
     try {
+      const detectedPlatform = detectPlatformFromUrl(inputUrl.trim());
       const newPub = await importPublicationFromUrlApi({
         url: inputUrl.trim(),
         title: inputTitle.trim() || undefined,
-        platform: 'FACEBOOK',
+        platform: detectedPlatform,
       });
       setModalSuccess('¡Publicación vinculada exitosamente!');
       setInputUrl('');

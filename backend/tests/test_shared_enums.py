@@ -92,5 +92,5 @@ def test_verification_status():
 
 def test_capture_methods():
     """Verifica métodos de captura técnica."""
-    expected_methods = {"WEBHOOK", "POLLING", "MANUAL_IMPORT", "BACKFILL"}
+    expected_methods = {"WEBHOOK", "POLLING", "MANUAL_IMPORT", "BACKFILL", "EXTENSION_AUTO_CAPTURE"}
     assert {e.value for e in CaptureMethod} == expected_methods

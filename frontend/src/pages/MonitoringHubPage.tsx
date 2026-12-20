@@ -34,6 +34,7 @@ import { FacebookRecentPostItem, getFacebookRecentPostsApi } from '../api/public
 import { LISTA_DIRECCIONES, ORGANIGRAMA_GAMEA } from '../data/organigrama';
 import {
   ActivityMatrixResponse,
+  CaptureHistoryItem,
   ConnectorConfigItem,
   ConnectorsDiagnosticResponse,
   MonitoredPerson,
@@ -74,24 +75,16 @@ export const CARGOS_GAMEA = [
   'Personal Técnico Especializado',
 ];
 
-// Interface para historial de capturas automáticas
-interface CaptureHistoryItem {
-  id: string;
-  platform: string;
-  post_url?: string;
-  post_title: string;
-  captured_at: string;
-  capture_source: string;
-  interactions: {
-    type: 'reaction' | 'comment';
-    data: {
-      author_name: string;
-      profile_url?: string;
-      text?: string;
-      reaction_type?: string;
-    }[];
-  }[];
-}
+// Metadatos visuales de cada origen de captura (alineados con capture_sources_config del backend)
+const CAPTURE_SOURCE_META: Record<string, { label: string; color: string }> = {
+  EXTENSION_AUTO_CAPTURE: { label: 'Extensión', color: '#818cf8' },
+  SCRAPER: { label: 'Scraper', color: '#34d399' },
+  MANUAL: { label: 'Manual', color: '#fbbf24' },
+  BATCH_PARSE: { label: 'Batch parse', color: '#f87171' },
+  POLLING: { label: 'Polling', color: '#fbbf24' },
+  WEBHOOK: { label: 'Webhook', color: '#c084fc' },
+  BACKFILL: { label: 'Backfill', color: '#607d8b' },
+};
 
 export const MonitoringHubPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'matrix' | 'audience' | 'connectors' | 'capture_history'>('matrix');
@@ -114,6 +107,9 @@ export const MonitoringHubPage: React.FC = () => {
   const [filterDepartment, setFilterDepartment] = useState<string>('ALL');
   const [filterParticipation, setFilterParticipation] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
+
+  // Filtro independiente del Historial de Capturas (origen de la captura)
+  const [filterCaptureSource, setFilterCaptureSource] = useState<string>('ALL');
 
   // Modales
   const [showAddPersonModal, setShowAddPersonModal] = useState<boolean>(false);
@@ -209,7 +205,7 @@ export const MonitoringHubPage: React.FC = () => {
     try {
       setIsLoading(true);
       const res = await monitoringApi.getCaptureHistory({
-        capture_source: filterPlatform !== 'ALL' ? filterPlatform : undefined,
+        capture_source: filterCaptureSource !== 'ALL' ? filterCaptureSource : undefined,
       });
       setCaptureHistory(res.captures);
     } catch (err: any) {
@@ -241,7 +237,7 @@ export const MonitoringHubPage: React.FC = () => {
     if (activeTab === 'capture_history') {
       fetchCaptureHistory();
     }
-  }, [filterPlatform, filterDepartment, filterParticipation, searchQuery, activeTab]);
+  }, [filterPlatform, filterDepartment, filterParticipation, searchQuery, activeTab, filterCaptureSource]);
 
   // ---------------------------------------------------------------------------
   // Acciones de Monitoreo & Sincronización
@@ -1848,8 +1844,8 @@ export const MonitoringHubPage: React.FC = () => {
                 </div>
 
                 <select
-                  value={filterPlatform}
-                  onChange={(e) => setFilterPlatform(e.target.value)}
+                  value={filterCaptureSource}
+                  onChange={(e) => setFilterCaptureSource(e.target.value)}
                   style={{
                     padding: '8px 12px',
                     borderRadius: 'var(--radius-sm)',
@@ -1907,51 +1903,115 @@ export const MonitoringHubPage: React.FC = () => {
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
                           <div style={{ flex: 1 }}>
                             <div style={{ fontWeight: 700, color: '#fff', fontSize: '0.88rem' }}>
-                              {item.post_title}
+                              {item.post_title || 'Publicación'}
                             </div>
                             <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                              {new Date(item.captured_at).toLocaleString('es-ES')} • {item.platform}
+                              {new Date(item.captured_at).toLocaleString('es-ES')} • {item.platform_display || item.platform}
                             </div>
+                            {item.post_url && (
+                              <a
+                                href={item.post_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', fontSize: '0.7rem', color: '#22d3ee', textDecoration: 'none', marginTop: '2px' }}
+                              >
+                                {item.post_url.replace(/^https?:\/\//, '')} <ExternalLink size={10} />
+                              </a>
+                            )}
                           </div>
-                          <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
-                            {item.capture_source}
+                          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px', flexShrink: 0 }}>
+                            <span style={{ fontSize: '0.68rem', color: CAPTURE_SOURCE_META[item.capture_source]?.color || 'var(--text-muted)', fontWeight: 700 }}>
+                              {CAPTURE_SOURCE_META[item.capture_source]?.label || item.capture_source}
+                            </span>
+                            <span style={{ fontSize: '0.62rem', color: 'var(--text-faint)' }}>
+                              {item.capture_method}
+                            </span>
                           </div>
                         </div>
 
-                        <div style={{ display: 'flex', gap: '8px', marginTop: '4px' }}>
-                          {item.interactions.map((intx) => {
-                            const reactionColor =
-                              intx.type === 'reaction'
-                                ? 'rgba(59, 130, 246, 0.2)'
-                                : 'rgba(245, 158, 11, 0.2)';
-                            const reactionIcon =
-                              intx.type === 'reaction'
-                                ? <ThumbsUp size={10} color="#60a5fa" />
-                                : <Edit3 size={10} color="#fbbf24" />;
-                            const reactionLabel =
-                              intx.type === 'reaction'
-                                ? 'Reacción'
-                                : 'Comentario';
-
-                            return (
-                              <span
-                                key={intx.author_name}
-                                style={{
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: '4px',
-                                  padding: '3px 8px',
-                                  borderRadius: '4px',
-                                  background: reactionColor,
-                                  color: intx.type === 'reaction' ? '#60a5fa' : '#fbbf24',
-                                  fontSize: '0.65rem',
-                                  fontWeight: 600,
-                                }}
-                              >
-                                {reactionIcon} {reactionLabel}: {intx.data.author_name}
-                              </span>
-                            );
-                          })}
+                        <div style={{ display: 'flex', gap: '8px', marginTop: '4px', flexWrap: 'wrap' }}>
+                          <span
+                            title="Total de interacciones capturadas"
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              padding: '3px 8px',
+                              borderRadius: '4px',
+                              background: 'rgba(59, 130, 246, 0.12)',
+                              color: '#60a5fa',
+                              fontSize: '0.65rem',
+                              fontWeight: 600,
+                            }}
+                          >
+                            <ThumbsUp size={10} /> Interacciones: {item.interaction_count}
+                          </span>
+                          <span
+                            title="Total de reacciones (LIKE)"
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              padding: '3px 8px',
+                              borderRadius: '4px',
+                              background: 'rgba(147, 197, 253, 0.12)',
+                              color: '#93c5fd',
+                              fontSize: '0.65rem',
+                              fontWeight: 600,
+                            }}
+                          >
+                            <ThumbsUp size={10} /> Reacciones: {item.reaction_count}
+                          </span>
+                          <span
+                            title="Total de comentarios (COMMENT)"
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              padding: '3px 8px',
+                              borderRadius: '4px',
+                              background: 'rgba(245, 158, 11, 0.12)',
+                              color: '#fbbf24',
+                              fontSize: '0.65rem',
+                              fontWeight: 600,
+                            }}
+                          >
+                            <MessageCircle size={10} /> Comentarios: {item.comment_count}
+                          </span>
+                          <span
+                            title="Funcionarios identificados y verificados en la captura"
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              padding: '3px 8px',
+                              borderRadius: '4px',
+                              background: 'rgba(16, 185, 129, 0.12)',
+                              color: '#34d399',
+                              fontSize: '0.65rem',
+                              fontWeight: 600,
+                            }}
+                          >
+                            <UserCheck size={10} /> Funcionarios: {item.employee_matched_count}
+                          </span>
+                          {item.status !== 'COMPLETED' && (
+                            <span
+                              title="Estado del registro de captura"
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                                padding: '3px 8px',
+                                borderRadius: '4px',
+                                background: item.status === 'RUNNING' ? 'rgba(59, 130, 246, 0.15)' : 'rgba(239, 68, 68, 0.15)',
+                                color: item.status === 'RUNNING' ? '#60a5fa' : '#f87171',
+                                fontSize: '0.65rem',
+                                fontWeight: 600,
+                              }}
+                            >
+                              {item.status}
+                            </span>
+                          )}
                         </div>
                       </div>
                     ))}
