@@ -43,7 +43,6 @@ async def get_operational_dashboard(
             UserRole.AUDITOR,
             UserRole.COMMUNICATIONS_LEAD,
             UserRole.ANALYST,
-            UserRole.OPERATOR,
             UserRole.VIEWER,
         )
     ),
@@ -176,7 +175,6 @@ async def get_executive_dashboard(
             UserRole.AUDITOR,
             UserRole.COMMUNICATIONS_LEAD,
             UserRole.ANALYST,
-            UserRole.OPERATOR,
             UserRole.VIEWER,
         )
     ),

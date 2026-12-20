@@ -107,7 +107,7 @@ async def get_facebook_recent_posts(
 async def import_publication_from_url(
     req: ImportPostFromUrlRequest,
     db: AsyncSession = Depends(get_async_db),
-    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.COMMUNICATIONS_LEAD, UserRole.OPERATOR)),
+    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.COMMUNICATIONS_LEAD, UserRole.ANALYST)),
 ):
     """Extrae el ID y registra automáticamente un post desde un link de Facebook o TikTok para monitoreo."""
     pub = await PublicationService.import_from_url(db, req, current_user)
@@ -118,7 +118,7 @@ async def import_publication_from_url(
 async def create_publication(
     pub_in: PublicationCreate,
     db: AsyncSession = Depends(get_async_db),
-    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.COMMUNICATIONS_LEAD, UserRole.OPERATOR)),
+    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.COMMUNICATIONS_LEAD, UserRole.ANALYST)),
 ):
     """
     Registra una publicación institucional para monitoreo (REQ-PUB-002).

@@ -17,11 +17,9 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ children }) => {
     user?.roles?.includes(UserRole.VIEWER) &&
       !hasRole([
         UserRole.SUPER_ADMIN,
-        UserRole.MAE,
         UserRole.DIRECTOR,
         UserRole.COMMUNICATIONS_LEAD,
         UserRole.ANALYST,
-        UserRole.OPERATOR,
         UserRole.AUDITOR,
       ])
   );

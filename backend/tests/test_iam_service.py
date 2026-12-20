@@ -66,7 +66,7 @@ async def test_account_lockout_after_five_failed_attempts(async_db):
         email="operador@elalto.gob.bo",
         full_name="Maria Condori",
         password="PasswordSegura2026!#",
-        role_names=[UserRole.OPERATOR.value],
+        role_names=[UserRole.ANALYST.value],
     )
     await IAMService.create_user(async_db, user_in)
 

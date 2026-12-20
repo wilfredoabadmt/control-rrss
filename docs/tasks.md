@@ -443,7 +443,11 @@
 ### [/] T-1010: Filtros Jerárquicos Organizacionales en Cascada y Saneamiento de Datos de Prueba (SDD)
 - **Reqs:** RF-ANL-008 a RF-ANL-010, ADR-008
 - **Entregable:** Extensión de `organigrama.ts` con jerarquía de 3 niveles (`Secretaría` -> `Dirección` -> `Unidad`), selectores subordinados dinámicos en `AnalyticsDashboardPage.tsx`, soporte de filtrado multinivel en `backend/modules/analytics` (schemas, router, service), depuración de interacciones/verificaciones sintéticas en producción y botón/endpoint de reset.
-- **Estado:** ⏳ En implementación.
+- **Estado:** ✅ Completado.
+  - Export Excel ahora pasa `unit` a `get_comments_list` (fix de bug crítico).
+  - Jerarquía ORGANIGRAMA refactorizada a fuente JSON única `backend/data/organigrama.json`.
+  - Filtros jerárquicos cascada operativos en backend y frontend.
+  - Suite pytest 108/108 pasa.
 
 ---
 

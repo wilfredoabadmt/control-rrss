@@ -1702,6 +1702,7 @@ class AnalyticsService:
             current_user=current_user,
             secretaria=secretaria,
             direction=direction,
+            unit=unit,
             publication_id=publication_id,
             page=1,
             page_size=10000,

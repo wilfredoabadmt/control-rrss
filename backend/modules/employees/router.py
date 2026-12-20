@@ -50,7 +50,6 @@ EMPLOYEE_MANAGE_ROLES = (
     UserRole.DIRECTOR,
     UserRole.COMMUNICATIONS_LEAD,
     UserRole.ANALYST,
-    UserRole.OPERATOR,
 )
 
 # -----------------------------------------------------------------------------
@@ -147,7 +146,6 @@ def _format_employee_response(emp: Employee, current_user: User) -> EmployeeResp
         UserRole.DIRECTOR.value,
         UserRole.COMMUNICATIONS_LEAD.value,
         UserRole.ANALYST.value,
-        UserRole.OPERATOR.value,
     }
 
     # Si es privilegiado, descifra la cédula; si es visor, la oculta/enmascara

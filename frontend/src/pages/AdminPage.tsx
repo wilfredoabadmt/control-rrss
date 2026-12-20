@@ -50,113 +50,96 @@ export interface RoleMeta {
 export const ROLE_DEFINITIONS: RoleMeta[] = [
   {
     role: 'SUPER_ADMIN',
-    name: 'Super Administrador del Sistema',
-    level: 'Nivel 1 — Control Total Institucional',
+    name: 'Administrador del Sistema',
+    level: 'Nivel 1 — Control total',
     color: '#38bdf8',
     bg: 'rgba(56, 189, 248, 0.1)',
     border: 'rgba(56, 189, 248, 0.35)',
-    summary: 'Máxima autoridad técnica y de seguridad de la plataforma GAMEA Social Monitor.',
+    summary: 'Controla toda la plataforma: usuarios, seguridad y conexión con las redes sociales oficiales.',
     functions: [
-      'Gestión integral de usuarios: altas, bajas lógicas, reseteo de contraseñas y asignación de roles RBAC.',
-      'Configuración de conectores oficiales y tokens de acceso (Meta Graph API para Facebook y TikTok API).',
-      'Administración de políticas de seguridad, parámetros de bloqueo preventivo (Argon2id) y auditoría inmutable.',
-      'Supervisión global de las nóminas, transferencias organizacionales y exportación de respaldos.',
+      'Crea, edita y desactiva usuarios, restablece contraseñas y asigna roles.',
+      'Configura las conexiones con Facebook y TikTok (tokens y credenciales de acceso).',
+      'Administra las políticas de seguridad y revisa la auditoría del sistema.',
+      'Supervisa la nómina de funcionarios y la configuración general.',
     ],
-    restrictions: 'Acceso total e irrestricto sin limitaciones operativas.',
+    restrictions: 'Acceso total sin restricciones.',
   },
   {
     role: 'DIRECTOR',
-    name: 'Director Municipal / Máxima Autoridad',
-    level: 'Nivel 2 — Supervisión Estratégica y Ejecutiva',
+    name: 'Director / Autoridad',
+    level: 'Nivel 2 — Supervisión ejecutiva',
     color: '#c084fc',
     bg: 'rgba(192, 132, 252, 0.1)',
     border: 'rgba(192, 132, 252, 0.35)',
-    summary: 'Supervisión ejecutiva del cumplimiento institucional por secretarías, direcciones y unidades.',
+    summary: 'Autoridad institucional: revisa resultados globales, el Tablero de Decisiones (MAE), reportes y funcionarios.',
     functions: [
-      'Visualización de métricas consolidadas de rendimiento comunicacional de todo el municipio.',
-      'Aprobación y seguimiento de campañas prioritarias y directrices de difusión pública.',
-      'Descarga de reportes ejecutivos consolidados e informes de cumplimiento para la Alcaldía.',
-      'Consulta del directorio de funcionarios y movimientos organizacionales.',
+      'Consulta el Tablero de Decisiones MAE y las métricas ejecutivas de todas las áreas.',
+      'Descarga reportes oficiales y revisa el avance de campañas.',
+      'Supervisa el padrón de funcionarios y movimientos organizacionales.',
+      'Puede gestionar usuarios autorizados.',
     ],
-    restrictions: 'No puede alterar configuraciones de conectores de API ni parámetros de seguridad técnica.',
-  },
-  {
-    role: 'AUDITOR',
-    name: 'Auditor de Cumplimiento & Transparencia',
-    level: 'Nivel 2 — Fiscalización Inmutable & Forense',
-    color: '#34d399',
-    bg: 'rgba(52, 211, 153, 0.1)',
-    border: 'rgba(52, 211, 153, 0.35)',
-    summary: 'Garante de la integridad probatoria y la cadena de custodia epistémica (Principio X).',
-    functions: [
-      'Acceso irrestricto en modo solo lectura a la bitácora inmutable append-only con hashes SHA-256.',
-      'Verificación epistémica de interacciones y publicaciones para determinar su autenticidad legal.',
-      'Desencriptación autorizada de datos confidenciales (cédulas de identidad) bajo registro de auditoría.',
-      'Fiscalización de transferencias, rotaciones de personal y consistencia de nóminas.',
-    ],
-    restrictions: 'Estricto modo solo lectura; no puede modificar ni borrar registros de fiscalización.',
+    restrictions: 'No modifica conexiones de redes sociales ni políticas de seguridad.',
   },
   {
     role: 'COMMUNICATIONS_LEAD',
-    name: 'Líder / Responsable de Comunicación',
-    level: 'Nivel 3 — Gestión Táctica de Campañas',
+    name: 'Responsable de Comunicación',
+    level: 'Nivel 3 — Gestión de comunicación',
     color: '#fbbf24',
     bg: 'rgba(251, 191, 36, 0.1)',
     border: 'rgba(251, 191, 36, 0.35)',
-    summary: 'Administración de la estrategia de difusión, campañas oficiales y metas de interacción.',
+    summary: 'Encargado de la estrategia de difusión: campañas, cuentas oficiales y publicaciones.',
     functions: [
-      'Creación, catalogación y activación de campañas institucionales y publicaciones municipales.',
-      'Asignación de términos clave, hashtags obligatorios y ponderaciones de impacto en redes sociales.',
-      'Monitoreo de alcance, resonancia ciudadana y cumplimiento de vocerías municipales.',
-      'Generación de reportes de difusión para la Dirección de Comunicación.',
+      'Crea y administra campañas institucionales y publicaciones oficiales.',
+      'Vincula cuentas de redes sociales y asigna hashtags o temas de seguimiento.',
+      'Revisa resultados de difusión y genera reportes.',
+      'Puede gestionar usuarios autorizados.',
     ],
-    restrictions: 'No puede gestionar cuentas de usuario ni acceder a pistas de auditoría forense del sistema.',
+    restrictions: 'No accede a la auditoría de seguridad ni a la configuración técnica de la plataforma.',
   },
   {
     role: 'ANALYST',
-    name: 'Analista de Monitoreo & Redes',
-    level: 'Nivel 3 — Operación Analítica en Tiempo Real',
+    name: 'Analista de Monitoreo',
+    level: 'Nivel 3 — Operación y análisis',
     color: '#60a5fa',
     bg: 'rgba(96, 165, 250, 0.1)',
     border: 'rgba(96, 165, 250, 0.35)',
-    summary: 'Operación continua del motor de analítica, cruce de publicaciones y verificación técnica.',
+    summary: 'Opera el monitoreo diario de redes sociales, extrae datos y realiza verificaciones.',
     functions: [
-      'Operación del Centro de Monitoreo en vivo de publicaciones e interacciones (Facebook y TikTok).',
-      'Cruce de actividades detectadas contra la nómina de funcionarios y cuentas registradas.',
-      'Etiquetado y clasificación manual de evidencias cuando la API de red social presenta restricciones.',
-      'Detección de anomalías y seguimiento de perfiles vinculados a dependencias municipales.',
+      'Gestiona el monitoreo de publicaciones e interacciones y el pipeline de extracción de datos.',
+      'Verifica actividades de funcionarios contra la nómina y cuentas registradas.',
+      'Registra y clasifica evidencias cuando las redes sociales presentan restricciones.',
+      'Actualiza el padrón de funcionarios y genera reportes.',
     ],
-    restrictions: 'No puede eliminar funcionarios ni alterar políticas de seguridad institucional.',
+    restrictions: 'No elimina funcionarios ni modifica políticas de seguridad.',
   },
   {
-    role: 'OPERATOR',
-    name: 'Operador Técnico & Scraper',
-    level: 'Nivel 4 — Operaciones de Recolección de Datos',
-    color: '#f472b6',
-    bg: 'rgba(244, 114, 182, 0.1)',
-    border: 'rgba(244, 114, 182, 0.35)',
-    summary: 'Ejecución y supervisión de las tareas programadas de extracción y recolección de datos.',
+    role: 'AUDITOR',
+    name: 'Auditor',
+    level: 'Nivel 2 — Fiscalización',
+    color: '#34d399',
+    bg: 'rgba(52, 211, 153, 0.1)',
+    border: 'rgba(52, 211, 153, 0.35)',
+    summary: 'Fiscaliza la transparencia y la integridad de la información en modo solo lectura.',
     functions: [
-      'Monitoreo del pipeline de extracción y tareas periódicas de scraping en páginas institucionales.',
-      'Verificación del estado operativo de los conectores de redes y alertas de desconexión.',
-      'Carga y validación inicial de archivos de nómina o novedades de personal municipal.',
+      'Consulta la bitácora inmutable de actividad y exporta evidencias de auditoría.',
+      'Revisa reportes oficiales, publicaciones y el padrón de funcionarios.',
+      'Verifica la consistencia de transferencias y cambios de personal.',
     ],
-    restrictions: 'No tiene acceso a auditoría de seguridad ni a reportes ejecutivos confidenciales.',
+    restrictions: 'Solo lectura: no puede crear, modificar ni eliminar registros.',
   },
   {
     role: 'VIEWER',
-    name: 'Visor Institucional / Consulta',
-    level: 'Nivel 5 — Consulta General Restringida',
+    name: 'Consulta',
+    level: 'Nivel 4 — Solo consulta',
     color: '#94a3b8',
     bg: 'rgba(148, 163, 184, 0.1)',
     border: 'rgba(148, 163, 184, 0.35)',
-    summary: 'Acceso exclusivo al Tablero Ejecutivo Estadístico (Analítica y Cumplimiento) en modo solo lectura.',
+    summary: 'Acceso de solo lectura al Tablero Ejecutivo Estadístico.',
     functions: [
-      'Visualización del Tablero de Analítica y Cumplimiento de Acompañamiento institucional.',
-      'Consulta del padrón estadístico de participación por secretarías, direcciones y unidades.',
-      'Acceso a métricas de cumplimiento, gráficos de distribución taxonómica y series temporales.',
+      'Visualiza métricas de participación por secretarías, direcciones y unidades.',
+      'Consulta gráficos de cumplimiento y series temporales.',
     ],
-    restrictions: 'Sin acceso a Decisiones MAE, Publicaciones Oficiales, Reportes Oficiales, Padrón de Personal, Auditoría ni Configuración.',
+    restrictions: 'Sin acceso a Decisiones MAE, Publicaciones, Reportes, Padrón de Personal, Auditoría ni Configuración.',
   },
 ];
 
@@ -180,7 +163,7 @@ export const AdminPage: React.FC = () => {
   const [newWorkspaceType, setNewWorkspaceType] = useState<'GLOBAL' | 'DIRECTION' | 'UNIT' | 'AUTONOMOUS'>('UNIT');
   const [newAssignedDirection, setNewAssignedDirection] = useState('');
   const [newAssignedUnit, setNewAssignedUnit] = useState('');
-  const [selectedRoles, setSelectedRoles] = useState<string[]>(['OPERATOR']);
+  const [selectedRoles, setSelectedRoles] = useState<string[]>(['ANALYST']);
   const [submittingUser, setSubmittingUser] = useState(false);
 
   // Edit User Form State
@@ -262,7 +245,7 @@ export const AdminPage: React.FC = () => {
       setNewWorkspaceType('UNIT');
       setNewAssignedDirection('');
       setNewAssignedUnit('');
-      setSelectedRoles(['OPERATOR']);
+      setSelectedRoles(['ANALYST']);
     } catch (err: any) {
       alert(err.response?.data?.detail || err.message || 'Error al crear el usuario en la base de datos.');
     } finally {
@@ -374,7 +357,7 @@ export const AdminPage: React.FC = () => {
           Módulo de Administración Restringido
         </h2>
         <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', marginTop: '8px', lineHeight: 1.5 }}>
-          Solo los usuarios con roles directivos o administrativos autorizados (<strong>SUPER_ADMIN</strong>, <strong>DIRECTOR</strong> o <strong>COMMUNICATIONS_LEAD</strong>) tienen autorización para gestionar usuarios y alcances institucionales.
+          Solo los usuarios con rol <strong>Administrador del Sistema</strong>, <strong>Director / Autoridad</strong> o <strong>Responsable de Comunicación</strong> pueden gestionar usuarios y alcances institucionales.
         </p>
       </div>
     );
@@ -592,7 +575,7 @@ export const AdminPage: React.FC = () => {
                   >
                     <th style={{ padding: '14px 20px', fontWeight: 600 }}>USUARIO / CORREO</th>
                     <th style={{ padding: '14px 20px', fontWeight: 600 }}>NOMBRE COMPLETO</th>
-                    <th style={{ padding: '14px 20px', fontWeight: 600 }}>ROLES CONSTITUCIONALES</th>
+                    <th style={{ padding: '14px 20px', fontWeight: 600 }}>ROLES DEL SISTEMA</th>
                     <th style={{ padding: '14px 20px', fontWeight: 600 }}>ÁREA / PANEL ASIGNADO</th>
                     <th style={{ padding: '14px 20px', fontWeight: 600 }}>ESTADO</th>
                     <th style={{ padding: '14px 20px', textAlign: 'right', fontWeight: 600 }}>ACCIONES</th>
@@ -839,7 +822,7 @@ export const AdminPage: React.FC = () => {
                   Matriz de Funciones y Responsabilidades por Rol Institucional (RBAC)
                 </h3>
                 <p style={{ fontSize: '0.83rem', color: 'var(--text-muted)', marginTop: '2px' }}>
-                  Catálogo constitucional de atribuciones, alcances operativos y restricciones por perfil de usuario
+                  Catálogo de atribuciones, alcances operativos y restricciones por perfil de usuario
                 </p>
               </div>
             </div>
@@ -1434,7 +1417,7 @@ export const AdminPage: React.FC = () => {
             </div>
 
             <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '20px' }}>
-              Actualice los datos personales, modifique los <strong>roles constitucionales</strong> asignados o ajuste el estado de la cuenta.
+              Actualice los datos personales, modifique los <strong>roles del sistema</strong> asignados o ajuste el estado de la cuenta.
             </p>
 
             <form onSubmit={handleEditSubmit}>

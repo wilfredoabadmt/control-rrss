@@ -43,7 +43,7 @@ def user_unit_prensa():
         workspace_type="UNIT",
         assigned_direction="Dirección de Comunicación",
         assigned_unit="Unidad de Prensa",
-        roles=[Role(id=uuid.uuid4(), name=UserRole.OPERATOR.value, description="Operador")],
+        roles=[Role(id=uuid.uuid4(), name=UserRole.ANALYST.value, description="Operador")],
     )
 
 
@@ -58,7 +58,7 @@ def user_unit_imagen():
         workspace_type="UNIT",
         assigned_direction="Dirección de Comunicación",
         assigned_unit="Unidad de Imagen Corporativa",
-        roles=[Role(id=uuid.uuid4(), name=UserRole.OPERATOR.value, description="Operador")],
+        roles=[Role(id=uuid.uuid4(), name=UserRole.ANALYST.value, description="Operador")],
     )
 
 
@@ -73,7 +73,7 @@ def user_unit_planificacion():
         workspace_type="UNIT",
         assigned_direction="Dirección de Planificación",
         assigned_unit="Unidad de Planificación Estratégica",
-        roles=[Role(id=uuid.uuid4(), name=UserRole.OPERATOR.value, description="Operador")],
+        roles=[Role(id=uuid.uuid4(), name=UserRole.ANALYST.value, description="Operador")],
     )
 
 
@@ -305,7 +305,7 @@ async def test_autonomous_users_full_independence_and_superadmin_oversight(async
         workspace_type="AUTONOMOUS",
         assigned_direction=None,
         assigned_unit=None,
-        roles=[Role(id=uuid.uuid4(), name=UserRole.OPERATOR.value, description="Operador")],
+        roles=[Role(id=uuid.uuid4(), name=UserRole.ANALYST.value, description="Operador")],
     )
 
     user_admin = User(
@@ -421,7 +421,7 @@ async def test_autonomous_users_full_independence_and_superadmin_oversight(async
 @pytest.mark.asyncio
 async def test_unit_user_with_viewer_role_is_strictly_confined_to_assigned_unit(async_db):
     """
-    Verifica que un usuario asignado a una unidad (incluso si posee roles como VIEWER u OPERATOR)
+    Verifica que un usuario asignado a una unidad (incluso si posee roles como VIEWER o ANALYST)
     quede estrictamente confinado a su unidad asignada:
     - has_global_visibility es False (no se desborda a visibilidad global).
     - Solo ve personas pertenecientes a su unidad asignada.
@@ -430,9 +430,9 @@ async def test_unit_user_with_viewer_role_is_strictly_confined_to_assigned_unit(
     - No ve personas de otras unidades creadas por otros usuarios.
     """
     role_viewer = Role(id=uuid.uuid4(), name=UserRole.VIEWER.value, description="Visor")
-    role_operator = Role(id=uuid.uuid4(), name=UserRole.OPERATOR.value, description="Operador")
+    role_operator = Role(id=uuid.uuid4(), name=UserRole.ANALYST.value, description="Operador")
 
-    # Usuario de Prensa (con rol VIEWER y OPERATOR asignados simultáneamente)
+    # Usuario de Prensa (con rol VIEWER y ANALYST asignados simultáneamente)
     user_prensa = User(
         id=uuid.uuid4(),
         email="operador.prensa@elalto.gob.bo",

@@ -106,7 +106,7 @@ async def lifespan(app: FastAPI):
                         await conn.execute(text("UPDATE users SET workspace_type = 'DIRECTION' WHERE workspace_type IS NULL AND assigned_direction IS NOT NULL AND assigned_unit IS NULL;"))
                         await conn.execute(text("UPDATE users SET workspace_type = 'UNIT' WHERE assigned_unit IS NOT NULL;"))
                         await conn.execute(text("UPDATE users SET workspace_type = 'AUTONOMOUS' WHERE lower(email) NOT IN ('admin@elalto.gob.bo', 'visualizador@elalto.gob.bo') AND (workspace_type IS NULL OR (assigned_direction IS NULL AND assigned_unit IS NULL));"))
-                        await conn.execute(text("UPDATE users SET workspace_type = 'GLOBAL' WHERE assigned_unit IS NULL AND assigned_direction IS NULL AND id IN (SELECT ur.user_id FROM user_roles ur JOIN roles r ON ur.role_id = r.id WHERE r.name IN ('SUPER_ADMIN', 'VIEWER', 'MAE'));"))
+                        await conn.execute(text("UPDATE users SET workspace_type = 'GLOBAL' WHERE assigned_unit IS NULL AND assigned_direction IS NULL AND id IN (SELECT ur.user_id FROM user_roles ur JOIN roles r ON ur.role_id = r.id WHERE r.name IN ('SUPER_ADMIN', 'VIEWER', 'DIRECTOR'));"))
                         await conn.execute(text("UPDATE users SET workspace_type = 'UNIT' WHERE assigned_unit IS NOT NULL;"))
                         await conn.execute(text("ALTER TABLE employees ADD COLUMN IF NOT EXISTS created_by_user_id UUID;"))
                         await conn.execute(text("ALTER TABLE employees ADD COLUMN IF NOT EXISTS direction_name VARCHAR(200);"))
@@ -165,7 +165,7 @@ async def lifespan(app: FastAPI):
                     superadmin_role = role_res.scalar_one_or_none()
                     admin_user = User(
                         email=admin_email,
-                        full_name="Super Administrador GAMEA",
+                        full_name="Administrador del Sistema GAMEA",
                         password_hash=hash_password("AdminGamea2026!"),
                         is_active=True,
                         workspace_type="GLOBAL",

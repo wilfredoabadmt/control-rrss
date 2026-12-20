@@ -94,6 +94,10 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
   const [filterStatus, setFilterStatus] = useState<string>('ALL'); // ALL | ACTIVE | INACTIVE
   const [filterSocial, setFilterSocial] = useState<string>('ALL'); // ALL | HAS_FB | HAS_TT | BOTH | NONE
 
+  // Paginación de la tabla: cantidad de registros por página y página actual
+  const [pageSize, setPageSize] = useState<number | 'all'>(25);
+  const [currentPage, setCurrentPage] = useState(1);
+
   // Feedback Notification Banner
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
 
@@ -529,6 +533,20 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
       return true;
     });
   }, [employees, search, filterDireccion, filterStatus, filterSocial]);
+
+  // Paginación de la tabla: slice de la página actual según cantidad de registros por página
+  const paginatedEmployees = useMemo(() => {
+    if (pageSize === 'all') {
+      return filteredEmployees;
+    }
+    const start = (currentPage - 1) * pageSize;
+    return filteredEmployees.slice(start, start + pageSize);
+  }, [filteredEmployees, currentPage, pageSize]);
+
+  // Volver a la primera página al cambiar búsqueda, filtros o cantidad de registros
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [search, filterDireccion, filterStatus, filterSocial, pageSize]);
 
   // =========================================================================
   // GESTIÓN DE SELECCIÓN Y ELIMINACIÓN EN LOTE (BULK DELETE)
@@ -1103,14 +1121,49 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
             <span>
               {filteredEmployees.length > 0 ? (
                 <>
-                  Enumerados del <strong style={{ color: '#fff' }}>N° 1</strong> al{' '}
-                  <strong style={{ color: '#fff' }}>N° {filteredEmployees.length}</strong> de un total de{' '}
-                  <strong style={{ color: '#34d399' }}>{total}</strong> funcionarios en el sistema
+                  {pageSize === 'all'
+                    ? `Mostrando ${filteredEmployees.length} de ${total}`
+                    : <>
+                      Enumerados del <strong style={{ color: '#fff' }}>N° {(currentPage - 1) * (pageSize as number) + 1}</strong> al{' '}
+                      <strong style={{ color: '#fff' }}>
+                        N° {Math.min(currentPage * (pageSize as number), filteredEmployees.length)}
+                      </strong> de {filteredEmployees.length}
+                    </>}
+                  de un total de <strong style={{ color: '#34d399' }}>{total}</strong> funcionarios en el sistema
                 </>
               ) : (
                 'Sin funcionarios para mostrar con los filtros actuales'
               )}
             </span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>Ver:</span>
+            <select
+              value={pageSize === 'all' ? 'all' : pageSize}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (val === 'all') {
+                  setPageSize('all');
+                } else {
+                  setPageSize(parseInt(val, 10));
+                }
+              }}
+              style={{
+                height: '34px',
+                padding: '4px 10px',
+                fontSize: '0.8rem',
+                background: 'var(--bg-secondary)',
+                borderRadius: 'var(--radius-sm)',
+                border: '1px solid var(--border-subtle)',
+                minWidth: '80px',
+              }}
+            >
+              <option value="10">10</option>
+              <option value="25">25</option>
+              <option value="50">50</option>
+              <option value="100">100</option>
+              <option value="all">Todos</option>
+            </select>
           </div>
           {search.trim() || filterDireccion !== 'ALL' || filterStatus !== 'ALL' || filterSocial !== 'ALL' ? (
             <span
@@ -1227,8 +1280,8 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
           </div>
         )}
 
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', tableLayout: 'fixed' }}>
+        <div style={{ overflowX: 'visible' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', tableLayout: 'auto' }}>
             <thead>
               <tr
                 style={{
@@ -1238,7 +1291,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
                   background: 'rgba(15, 23, 42, 0.5)',
                 }}
               >
-                <th style={{ width: '44px', padding: '12px 12px', textAlign: 'center' }}>
+                <th style={{ padding: '12px 12px', textAlign: 'center' }}>
                   <input
                     type="checkbox"
                     aria-label="Seleccionar todos los funcionarios visibles"
@@ -1269,11 +1322,10 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
                 >
                   N°
                 </th>
-                <th style={{ padding: '12px 16px', fontWeight: 600, minWidth: '220px', maxWidth: '220px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>FUNCIONARIO</th>
-                <th style={{ padding: '12px 16px', fontWeight: 600, minWidth: '160px', maxWidth: '160px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>UNIDAD</th>
-                <th style={{ padding: '12px 16px', fontWeight: 600, minWidth: '200px', maxWidth: '200px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>DIRECCIÓN & CARGO</th>
-                <th style={{ padding: '12px 16px', fontWeight: 600, minWidth: '150px', maxWidth: '150px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>CUENTA FACEBOOK</th>
-                <th style={{ padding: '12px 16px', fontWeight: 600, minWidth: '130px', maxWidth: '130px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>CUENTA TIKTOK</th>
+                <th style={{ padding: '12px 16px', fontWeight: 600 }}>FUNCIONARIO</th>
+                <th style={{ padding: '12px 16px', fontWeight: 600 }}>UNIDAD</th>
+                <th style={{ padding: '12px 16px', fontWeight: 600 }}>DIRECCIÓN & CARGO</th>
+                <th style={{ padding: '12px 16px', fontWeight: 600 }}>REDES SOCIALES</th>
                 <th style={{ padding: '12px 16px', fontWeight: 600, textAlign: 'center' }}>ESTADO</th>
                 <th style={{ padding: '12px 16px', textAlign: 'right', fontWeight: 600 }}>ACCIONES CRUD</th>
               </tr>
@@ -1281,7 +1333,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
             <tbody style={{ fontSize: '0.84rem' }}>
               {filteredEmployees.length === 0 ? (
                 <tr>
-                  <td colSpan={9} style={{ padding: '56px 24px', textAlign: 'center', color: 'var(--text-muted)' }}>
+                  <td colSpan={8} style={{ padding: '56px 24px', textAlign: 'center', color: 'var(--text-muted)' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '12px', maxWidth: '520px', margin: '0 auto' }}>
                       <div
                         style={{
@@ -1366,9 +1418,11 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
                   </td>
                 </tr>
               ) : (
-                filteredEmployees.map((emp, index) => {
+                paginatedEmployees.map((emp, index) => {
                   const empId = getEmpId(emp);
                   const isEmpSelected = selectedEmployeeIds.includes(empId);
+                  const globalIndex =
+                    pageSize === 'all' ? index + 1 : (currentPage - 1) * pageSize + index + 1;
                   return (
                     <tr
                       key={empId}
@@ -1379,7 +1433,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
                       }}
                     >
                       {/* CHECKBOX SELECCIÓN */}
-                      <td style={{ width: '44px', padding: '12px 12px', textAlign: 'center' }}>
+                      <td style={{ padding: '12px 12px', textAlign: 'center' }}>
                         <input
                           type="checkbox"
                           aria-label={`Seleccionar a ${emp.first_name} ${emp.last_name}`}
@@ -1419,14 +1473,14 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
                             color: '#38bdf8',
                             fontVariantNumeric: 'tabular-nums',
                           }}
-                          title={`Funcionario N° ${index + 1} de ${filteredEmployees.length}`}
+                          title={`Funcionario N° ${globalIndex} de ${filteredEmployees.length}`}
                         >
-                          {index + 1}
+                          {globalIndex}
                         </span>
                       </td>
 
                       {/* FUNCIONARIO (Nombres, Apellidos, CI y Correo) */}
-                      <td style={{ padding: '12px 16px', minWidth: '220px', maxWidth: '220px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      <td style={{ padding: '12px 16px' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                         <div
                           style={{
@@ -1479,7 +1533,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
                     </td>
 
                     {/* UNIDAD */}
-                    <td style={{ padding: '12px 16px', color: '#e2e8f0', fontWeight: '500', minWidth: '160px', maxWidth: '160px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    <td style={{ padding: '12px 16px', color: '#e2e8f0', fontWeight: '500' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                         <span
                           style={{
@@ -1498,7 +1552,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
                     </td>
 
                     {/* DIRECCIÓN & CARGO */}
-                    <td style={{ padding: '12px 16px', minWidth: '200px', maxWidth: '200px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    <td style={{ padding: '12px 16px' }}>
                       <div>
                         <span
                           style={{
@@ -1522,7 +1576,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
                     </td>
 
                     {/* CUENTA FACEBOOK */}
-                    <td style={{ padding: '12px 16px', minWidth: '150px', maxWidth: '150px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    <td style={{ padding: '12px 16px' }}>
                       {emp.facebook_account ? (
                         <a
                           href={
@@ -1559,7 +1613,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
                     </td>
 
                     {/* CUENTA TIKTOK */}
-                    <td style={{ padding: '12px 16px', minWidth: '130px', maxWidth: '130px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    <td style={{ padding: '12px 16px' }}>
                       {emp.tiktok_account ? (
                         <a
                           href={
@@ -1729,6 +1783,8 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '10px',
           }}
         >
           <span>
@@ -1741,7 +1797,79 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
               </span>
             )}
           </span>
-          <span style={{ color: 'var(--text-faint)' }}>Cifrado Blind Index HMAC-SHA256 Activo</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+            {pageSize !== 'all' && filteredEmployees.length > pageSize && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--text-muted)' }}>
+                Página <strong style={{ color: '#38bdf8' }}>{currentPage}</strong> de{' '}
+                <strong style={{ color: '#38bdf8' }}>{Math.max(1, Math.ceil(filteredEmployees.length / (pageSize as number)))}</strong>
+                {' · '}
+                Mostrando{' '}
+                <strong style={{ color: '#fff' }}>
+                  {(currentPage - 1) * (pageSize as number) + 1} –{' '}
+                  {Math.min(currentPage * (pageSize as number), filteredEmployees.length)}
+                </strong>{' '}
+                de <strong style={{ color: '#34d399' }}>{filteredEmployees.length}</strong>
+              </div>
+            )}
+            {pageSize !== 'all' && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <button
+                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                  disabled={currentPage === 1}
+                  title="Página anterior"
+                  style={{
+                    background: currentPage === 1 ? 'rgba(255,255,255,0.05)' : 'rgba(6, 182, 212, 0.12)',
+                    border: '1px solid var(--border-subtle)',
+                    color: currentPage === 1 ? 'var(--text-faint)' : '#38bdf8',
+                    padding: '5px 10px',
+                    borderRadius: 'var(--radius-sm)',
+                    cursor: currentPage === 1 ? 'not-allowed' : 'pointer',
+                    fontSize: '0.74rem',
+                    fontWeight: 600,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                  }}
+                >
+                  ‹ Anterior
+                </button>
+                <button
+                  onClick={() =>
+                    setCurrentPage((p) =>
+                      Math.min(Math.max(1, Math.ceil(filteredEmployees.length / (pageSize as number))), p + 1)
+                    )
+                  }
+                  disabled={currentPage >= Math.max(1, Math.ceil(filteredEmployees.length / (pageSize as number)))}
+                  title="Página siguiente"
+                  style={{
+                    background:
+                      currentPage >= Math.max(1, Math.ceil(filteredEmployees.length / (pageSize as number)))
+                        ? 'rgba(255,255,255,0.05)'
+                        : 'rgba(6, 182, 212, 0.12)',
+                    border: '1px solid var(--border-subtle)',
+                    color:
+                      currentPage >= Math.max(1, Math.ceil(filteredEmployees.length / (pageSize as number)))
+                        ? 'var(--text-faint)'
+                        : '#38bdf8',
+                    padding: '5px 10px',
+                    borderRadius: 'var(--radius-sm)',
+                    cursor:
+                      currentPage >= Math.max(1, Math.ceil(filteredEmployees.length / (pageSize as number)))
+                        ? 'not-allowed'
+                        : 'pointer',
+                    fontSize: '0.74rem',
+                    fontWeight: 600,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                  }}
+                >
+                  Siguiente ›
+                </button>
+              </div>
+            )}
+            <span style={{ color: 'var(--text-faint)' }}>Cifrado Blind Index HMAC-SHA256 Activo</span>
+          </div>
         </div>
       </div>
 

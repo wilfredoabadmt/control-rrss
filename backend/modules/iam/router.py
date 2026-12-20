@@ -249,7 +249,7 @@ async def list_roles(
     current_user: User = Depends(get_current_user),
 ):
     """
-    Retorna el catálogo de los 7 roles constitucionales y sus permisos.
+    Retorna el catálogo de los 6 roles del sistema y sus permisos.
     """
     stmt = select(Role).options(selectinload(Role.permissions)).order_by(Role.name)
     result = await db.execute(stmt)

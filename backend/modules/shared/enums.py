@@ -118,15 +118,19 @@ class SocialPlatformType(StrEnum):
 
 class UserRole(StrEnum):
     """
-    Roles del sistema (Principio XVII y Perfil Ejecutivo MAE).
+    Roles del sistema (6 roles simplificados).
+    - SUPER_ADMIN: Administrador del Sistema (control total).
+    - DIRECTOR: Director / Autoridad (supervisión ejecutiva, tablero MAE y reportes).
+    - COMMUNICATIONS_LEAD: Responsable de Comunicación (campañas, cuentas y publicaciones).
+    - ANALYST: Analista de Monitoreo (operación, extracción y verificación).
+    - AUDITOR: Auditor (fiscalización en solo lectura).
+    - VIEWER: Consulta (tablero de analítica en solo lectura).
     """
     SUPER_ADMIN = "SUPER_ADMIN"
-    MAE = "MAE"
-    AUDITOR = "AUDITOR"
     DIRECTOR = "DIRECTOR"
     COMMUNICATIONS_LEAD = "COMMUNICATIONS_LEAD"
     ANALYST = "ANALYST"
-    OPERATOR = "OPERATOR"
+    AUDITOR = "AUDITOR"
     VIEWER = "VIEWER"
 
 

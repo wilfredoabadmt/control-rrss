@@ -68,7 +68,7 @@ def operator_prensa():
         workspace_type="UNIT",
         assigned_direction="Dirección de Comunicación",
         assigned_unit="Unidad de Prensa",
-        roles=[Role(id=uuid.uuid4(), name=UserRole.OPERATOR.value, description="Operador")],
+        roles=[Role(id=uuid.uuid4(), name=UserRole.ANALYST.value, description="Operador")],
     )
 
 
