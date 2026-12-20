@@ -615,7 +615,7 @@ export const InteractionsPage: React.FC<InteractionsPageProps> = ({ onNavigate }
         publication_id: pubId,
         raw_text: pasteRawText,
         default_reaction_type: pasteReactionType,
-        platform: 'FACEBOOK',
+        platform: currentPost?.platform || 'FACEBOOK',
       });
 
       setPasteSuccess(res.message);
@@ -892,7 +892,7 @@ export const InteractionsPage: React.FC<InteractionsPageProps> = ({ onNavigate }
       const res = await monitoringApi.importCommentsBatch({
         publication_id: pubId,
         raw_text: pasteCommentsRawText,
-        platform: 'FACEBOOK',
+        platform: currentPost?.platform || 'FACEBOOK',
       });
 
       setPasteCommentsSuccess(res.message);

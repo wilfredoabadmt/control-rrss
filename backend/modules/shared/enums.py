@@ -85,6 +85,7 @@ class CaptureMethod(StrEnum):
     POLLING = "POLLING"
     MANUAL_IMPORT = "MANUAL_IMPORT"
     BACKFILL = "BACKFILL"
+    EXTENSION_AUTO_CAPTURE = "EXTENSION_AUTO_CAPTURE"
 
 
 class BindingStatus(StrEnum):

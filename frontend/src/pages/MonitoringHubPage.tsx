@@ -205,9 +205,30 @@ export const MonitoringHubPage: React.FC = () => {
     }
   };
 
+  const fetchCaptureHistory = async () => {
+    try {
+      setIsLoading(true);
+      const res = await monitoringApi.getCaptureHistory({
+        capture_source: filterPlatform !== 'ALL' ? filterPlatform : undefined,
+      });
+      setCaptureHistory(res.captures);
+    } catch (err: any) {
+      console.error(err);
+      setErrorMessage('No se pudo cargar el historial de capturas.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   const loadAll = async () => {
     setIsLoading(true);
-    await Promise.all([fetchMatrix(), fetchAudience(), fetchConfigs(), fetchDiagnostics()]);
+    await Promise.all([
+      fetchMatrix(),
+      fetchAudience(),
+      fetchConfigs(),
+      fetchDiagnostics(),
+      fetchCaptureHistory(),
+    ]);
     setIsLoading(false);
   };
 
@@ -217,7 +238,10 @@ export const MonitoringHubPage: React.FC = () => {
 
   useEffect(() => {
     fetchMatrix();
-  }, [filterPlatform, filterDepartment, filterParticipation, searchQuery]);
+    if (activeTab === 'capture_history') {
+      fetchCaptureHistory();
+    }
+  }, [filterPlatform, filterDepartment, filterParticipation, searchQuery, activeTab]);
 
   // ---------------------------------------------------------------------------
   // Acciones de Monitoreo & Sincronización
@@ -601,6 +625,26 @@ export const MonitoringHubPage: React.FC = () => {
           >
             <Upload size={16} />
             <span>Importar CSV</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('capture_history')}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '10px 16px',
+              borderRadius: 'var(--radius-md)',
+              border: '1px solid var(--border-subtle)',
+              background: 'rgba(255, 255, 255, 0.05)',
+              color: 'var(--text-main)',
+              fontWeight: 600,
+              fontSize: '0.88rem',
+              cursor: 'pointer',
+            }}
+          >
+            <Chrome size={16} />
+            <span>Ver Historial de Capturas</span>
           </button>
         </div>
       </div>
@@ -1783,6 +1827,139 @@ export const MonitoringHubPage: React.FC = () => {
               );
             })}
           </div>
+
+          {/* PESTAÑA 4: Historial de Capturas */}
+          {activeTab === 'capture_history' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+              <div
+                className="glass-panel"
+                style={{
+                  padding: '16px 20px',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: '12px',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--text-muted)' }}>
+                  <Filter size={16} />
+                  <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>Filtrar por origen:</span>
+                </div>
+
+                <select
+                  value={filterPlatform}
+                  onChange={(e) => setFilterPlatform(e.target.value)}
+                  style={{
+                    padding: '8px 12px',
+                    borderRadius: 'var(--radius-sm)',
+                    background: 'var(--bg-input)',
+                    border: '1px solid var(--border-subtle)',
+                    color: 'var(--text-main)',
+                    fontSize: '0.84rem',
+                  }}
+                >
+                  <option value="ALL">Todas las Orígenes</option>
+                  <option value="EXTENSION_AUTO_CAPTURE">Extensión Auto Captura</option>
+                  <option value="SCRAPER">Scraper Automático</option>
+                  <option value="MANUAL">Manual</option>
+                </select>
+              </div>
+
+              <div
+                className="glass-panel"
+                style={{
+                  padding: '20px',
+                  maxHeight: '600px',
+                  overflowY: 'auto',
+                  background: 'rgba(15, 23, 42, 0.5)',
+                  borderRadius: '8px',
+                }}
+              >
+                {isLoading ? (
+                  <div style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>
+                    <RefreshCw size={24} className="animate-spin" style={{ margin: '0 auto 10px auto' }} />
+                    <div style={{ fontSize: '0.85rem' }}>Cargando historial de capturas...</div>
+                  </div>
+                ) : captureHistory.length === 0 ? (
+                  <div style={{ padding: '30px', textAlign: 'center', color: 'var(--text-muted)' }}>
+                    <AlertCircle size={32} style={{ margin: '0 auto 10px auto', opacity: 0.5 }} />
+                    <div style={{ fontWeight: 600, fontSize: '1rem', color: 'var(--text-main)' }}>
+                      No hay registros de captura
+                    </div>
+                    <p style={{ fontSize: '0.85rem', marginTop: '6px' }}>
+                      No hay interacciones capturadas aún. Ejecute un monitoreo o capture interacciones desde la extensión.
+                    </p>
+                  </div>
+                ) : (
+                  <div style={{ overflowY: 'auto' }}>
+                    {captureHistory.map((item) => (
+                      <div
+                        key={item.id}
+                        style={{
+                          borderBottom: '1px solid var(--border-subtle)',
+                          padding: '12px 0',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '6px',
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+                          <div style={{ flex: 1 }}>
+                            <div style={{ fontWeight: 700, color: '#fff', fontSize: '0.88rem' }}>
+                              {item.post_title}
+                            </div>
+                            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                              {new Date(item.captured_at).toLocaleString('es-ES')} • {item.platform}
+                            </div>
+                          </div>
+                          <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                            {item.capture_source}
+                          </div>
+                        </div>
+
+                        <div style={{ display: 'flex', gap: '8px', marginTop: '4px' }}>
+                          {item.interactions.map((intx) => {
+                            const reactionColor =
+                              intx.type === 'reaction'
+                                ? 'rgba(59, 130, 246, 0.2)'
+                                : 'rgba(245, 158, 11, 0.2)';
+                            const reactionIcon =
+                              intx.type === 'reaction'
+                                ? <ThumbsUp size={10} color="#60a5fa" />
+                                : <Edit3 size={10} color="#fbbf24" />;
+                            const reactionLabel =
+                              intx.type === 'reaction'
+                                ? 'Reacción'
+                                : 'Comentario';
+
+                            return (
+                              <span
+                                key={intx.author_name}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '4px',
+                                  padding: '3px 8px',
+                                  borderRadius: '4px',
+                                  background: reactionColor,
+                                  color: intx.type === 'reaction' ? '#60a5fa' : '#fbbf24',
+                                  fontSize: '0.65rem',
+                                  fontWeight: 600,
+                                }}
+                              >
+                                {reactionIcon} {reactionLabel}: {intx.data.author_name}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Resultado de prueba de conexión */}
           {testResult && (
