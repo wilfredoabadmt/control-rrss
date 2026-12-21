@@ -2053,8 +2053,12 @@ class MonitoringHubService:
                 if handle_auth and handle_auth != clean_auth:
                     ints_by_pub_and_author_id.setdefault((pub_key, handle_auth), []).append(it)
 
-            # 3. Por external_author_name normalizado y variantes
-            if it.external_author_name:
+            # 3. Por external_author_name normalizado y variantes.
+            # Si la interacción ya está verificada con un funcionario, su vínculo es la
+            # verificación/author_id (paso 1); indexarla también por variantes de nombre
+            # puede asignarla a otro funcionario con nombre parcial coincidente.
+            has_verified_employee = any(v.employee_id for v in it.verifications)
+            if it.external_author_name and not has_verified_employee:
                 norm_author = _clean_n(it.external_author_name)
                 if norm_author:
                     ints_by_pub_and_name.setdefault((pub_key, norm_author), []).append(it)

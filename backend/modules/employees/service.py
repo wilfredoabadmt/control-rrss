@@ -329,7 +329,10 @@ class EmployeeService:
         doc_raw = (emp_in.document_number or emp_in.id_document or "").strip()
         emp_id = (emp_in.employee_id or "").strip()
         if not emp_id:
-            emp_id = f"GAMEA-{doc_raw}" if doc_raw else f"EMP-{uuid.uuid4().hex[:6].upper()}"
+            # Si no hay ID institucional, generar uno temporal basado en el nombre para permitir creación
+            emp_id = f"TEMP-{uuid.uuid4().hex[:8].upper()}"
+        elif await EmployeeService.get_employee_by_id(db, emp_id):
+            raise ValidationException(f"El identificador institucional '{emp_id}' ya se encuentra registrado.")
 
         # Validar inmutabilidad y no reutilización (Principio VII)
         existing = await EmployeeService.get_employee_by_id(db, emp_id)
@@ -463,6 +466,7 @@ class EmployeeService:
         if ws_type == "GLOBAL":
             return True
 
+        # Si el usuario es un MAE o VIEWER sin unidad asignada, permite acceso completo
         user_roles = {r.name for r in current_user.roles} if getattr(current_user, "roles", None) else set()
         if (UserRole.VIEWER.value in user_roles or UserRole.MAE.value in user_roles) and not user_unit and not user_dir:
             return True
