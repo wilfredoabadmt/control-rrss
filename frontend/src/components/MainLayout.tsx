@@ -1,7 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import { Sidebar, ActivePage } from './Sidebar';
-import { useAuth } from '../context/AuthContext';
-import { UserRole } from '../types';
 import { Header } from './Header';
 import { SectionManualModal } from './SectionManualModal';
 import { SectionGuideBanner } from './SectionGuideBanner';
@@ -12,28 +10,7 @@ interface MainLayoutProps {
 }
 
 export const MainLayout: React.FC<MainLayoutProps> = ({ children }) => {
-  const { user, hasRole } = useAuth();
-  const isExclusiveViewer = Boolean(
-    user?.roles?.includes(UserRole.VIEWER) &&
-      !hasRole([
-        UserRole.SUPER_ADMIN,
-        UserRole.MAE,
-        UserRole.DIRECTOR,
-        UserRole.COMMUNICATIONS_LEAD,
-        UserRole.ANALYST,
-        UserRole.OPERATOR,
-        UserRole.AUDITOR,
-      ])
-  );
-
-  const [activePage, setActivePage] = useState<ActivePage>(() => (isExclusiveViewer ? 'analytics' : 'dashboard'));
-
-  // Asegurar que si el usuario es exclusivamente visualizador se mantenga en el Tablero Ejecutivo
-  useEffect(() => {
-    if (isExclusiveViewer && activePage !== 'analytics') {
-      setActivePage('analytics');
-    }
-  }, [isExclusiveViewer, activePage]);
+  const [activePage, setActivePage] = useState<ActivePage>('dashboard');
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState<boolean>(false);
   const [isManualOpen, setIsManualOpen] = useState<boolean>(false);
 

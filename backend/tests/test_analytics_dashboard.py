@@ -68,7 +68,7 @@ def operator_prensa():
         workspace_type="UNIT",
         assigned_direction="Dirección de Comunicación",
         assigned_unit="Unidad de Prensa",
-        roles=[Role(id=uuid.uuid4(), name=UserRole.OPERATOR.value, description="Operador")],
+        roles=[Role(id=uuid.uuid4(), name=UserRole.ANALYST.value, description="Operador")],
     )
 
 
@@ -782,32 +782,55 @@ async def test_analytics_area_isolation_and_dynamic_rankings(async_db: AsyncSess
 
 
 @pytest.mark.asyncio
-async def test_analytics_viewer_role_has_full_global_visibility(async_db: AsyncSession, super_admin: User):
+async def test_analytics_director_role_non_global_is_scoped(async_db: AsyncSession, super_admin: User):
     """
-    Verifica que un usuario con rol VIEWER (visualizador institucional)
-    tenga visibilidad global completa idéntica a la del superadmin,
-    sin recorte a cero de funcionarios ni métricas, independientemente
-    de su workspace_type o de no haber creado registros personalmente.
+    Verifica que un usuario con rol DIRECTOR sin alcance global
+    (workspace AUTONOMOUS o confinado a unidad) no reciba visibilidad global
+    implícita: el rol DIRECTOR solo aporta permisos de lectura/auditoría,
+    no visibilidad institucional sobre funcionarios de otros espacios.
     """
-    role_viewer = Role(id=uuid.uuid4(), name=UserRole.VIEWER.value, description="Visualizador")
-    viewer_user = User(
+    dir_com = OrganizationalUnit(id=uuid.uuid4(), name="Dirección de Comunicación", code="DIR-COM")
+    async_db.add(dir_com)
+
+    emp1 = Employee(
+        employee_id="EMP-G1",
+        first_name="Juan",
+        last_name="Global",
+        document_number_encrypted="encG1",
+        document_hash="hashG1",
+        status="ACTIVE",
+        direction_name="Dirección de Comunicación",
+    )
+    emp2 = Employee(
+        employee_id="EMP-G2",
+        first_name="Maria",
+        last_name="Global",
+        document_number_encrypted="encG2",
+        document_hash="hashG2",
+        status="ACTIVE",
+        direction_name="Dirección de Comunicación",
+    )
+    async_db.add_all([emp1, emp2])
+    await async_db.commit()
+
+    role_director = Role(id=uuid.uuid4(), name=UserRole.DIRECTOR.value, description="Director")
+    director_user = User(
         id=uuid.uuid4(),
-        email="visualizador.test@elalto.gob.bo",
-        full_name="Visualizador Institucional Test",
+        email="director.test@elalto.gob.bo",
+        full_name="Director Institucional Test",
         password_hash="hash",
         workspace_type="AUTONOMOUS",  # Inició como autónomo sin unidad
         assigned_direction=None,
         assigned_unit=None,
-        roles=[role_viewer],
+        roles=[role_director],
     )
 
     overview_super = await AnalyticsService.get_overview(db=async_db, current_user=super_admin)
-    overview_viewer = await AnalyticsService.get_overview(db=async_db, current_user=viewer_user)
+    overview_director = await AnalyticsService.get_overview(db=async_db, current_user=director_user)
 
-    assert overview_viewer.kpis.total_employees == overview_super.kpis.total_employees
-    assert overview_viewer.kpis.total_reactions == overview_super.kpis.total_reactions
-    assert overview_viewer.kpis.total_comments == overview_super.kpis.total_comments
-    assert overview_viewer.available_secretarias == overview_super.available_secretarias
+    assert overview_super.kpis.total_employees == 2
+    assert overview_director.kpis.total_employees == 0
+    assert overview_director.kpis.total_employees < overview_super.kpis.total_employees
 
 
 @pytest.mark.asyncio

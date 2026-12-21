@@ -1449,19 +1449,19 @@ export const AnalyticsDashboardPage: React.FC = () => {
 
             {/* Tabla Responsiva sin scroll horizontal */}
             <div className="table-responsive">
-              <table className="analytics-table" style={{ tableLayout: 'fixed', width: '100%', minWidth: '820px' }}>
+              <table className="analytics-table responsive-table">
                 <thead>
                   <tr>
-                    <th style={{ width: '3.5%', textAlign: 'center', color: '#38bdf8', fontWeight: 700, padding: '10px 2px' }}>N°</th>
-                    <th style={{ width: '17%', padding: '10px 6px' }}>Funcionario / CI</th>
-                    <th style={{ width: '17%', padding: '10px 6px' }}>Dirección / Sec.</th>
-                    <th style={{ width: '17%', padding: '10px 6px' }}>Unidad / Cargo</th>
-                    <th style={{ width: '12%', padding: '10px 6px' }}>Redes</th>
-                    <th style={{ width: '6%', textAlign: 'center', padding: '10px 2px' }}>Reacc.</th>
-                    <th style={{ width: '6%', textAlign: 'center', padding: '10px 2px' }}>Coment.</th>
-                    <th style={{ width: '7%', textAlign: 'center', padding: '10px 2px' }}>Auditados</th>
-                    <th style={{ width: '7.5%', textAlign: 'center', padding: '10px 2px' }}>Tasa</th>
-                    <th style={{ width: '7%', textAlign: 'center', padding: '10px 2px' }}>Estado</th>
+                    <th>N°</th>
+                    <th>Funcionario / CI</th>
+                    <th>Dirección / Sec.</th>
+                    <th>Unidad / Cargo</th>
+                    <th>Redes</th>
+                    <th>Reacc.</th>
+                    <th>Coment.</th>
+                    <th>Auditados</th>
+                    <th>Tasa</th>
+                    <th>Estado</th>
                   </tr>
                 </thead>
                 <tbody style={{ opacity: loadingEmployees ? 0.6 : 1, transition: 'opacity 0.15s ease' }}>

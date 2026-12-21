@@ -1,56 +1,60 @@
 """
-Seed de Roles y Permisos Constitucionales — GAMEA Social Monitor
-Principio XVII: Los 7 roles constitucionales del sistema
+Seed de Roles y Permisos — GAMEA Social Monitor
+Principio XVII: Catálogo simplificado de 4 roles del sistema
 """
 
 
-from modules.iam.models import Permission, Role, role_permissions
+from modules.iam.models import Permission, Role, role_permissions, user_roles
 from modules.shared.enums import UserRole
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 CONSTITUTIONAL_ROLES = [
     {
         "name": UserRole.SUPER_ADMIN.value,
-        "description": "Super Administrador con control total sobre infraestructura, auditoría y roles",
-        "is_system": True,
-    },
-    {
-        "name": UserRole.MAE.value,
-        "description": "Máxima Autoridad Ejecutiva (Alcaldesa / Despacho) con acceso al Tablero de Decisiones Estratégicas",
-        "is_system": True,
-    },
-    {
-        "name": UserRole.AUDITOR.value,
-        "description": "Auditor Institucional independiente con acceso a trazas y registros inmutables",
+        "description": (
+            "Administrador del Sistema: control total de la plataforma. Administra usuarios, roles, "
+            "conectores, seguridad, configuración institucional y auditoría; supervisa todos los módulos "
+            "operativos y ejecutivos sin restricción de espacio organizacional."
+        ),
         "is_system": True,
     },
     {
         "name": UserRole.DIRECTOR.value,
-        "description": "Director / Autoridad con acceso a dashboards ejecutivos y reportes gerenciales",
+        "description": (
+            "Director / Autoridad: supervisión ejecutiva y estratégica. Consulta el tablero MAE y el "
+            "operativo, genera reportes, revisa funcionarios en solo lectura y fiscaliza la auditoría "
+            "inmutable (lectura y exportación); no administra usuarios ni modifica configuraciones."
+        ),
         "is_system": True,
     },
     {
         "name": UserRole.COMMUNICATIONS_LEAD.value,
-        "description": "Responsable de Comunicación Institucional, gestión de campañas y cuentas oficiales",
+        "description": (
+            "Responsable de Comunicación: planifica y gestiona campañas de monitoreo, cuentas oficiales "
+            "y publicaciones. Consulta tableros ejecutivos y operativos, genera reportes y coordina la "
+            "comunicación institucional; no administra configuración del sistema ni ejecuta verificaciones."
+        ),
         "is_system": True,
     },
     {
         "name": UserRole.ANALYST.value,
-        "description": "Analista de interacciones, verificaciones asistidas y métricas operativas",
-        "is_system": True,
-    },
-    {
-        "name": UserRole.OPERATOR.value,
-        "description": "Operador técnico de monitoreo y sincronización de publicaciones",
-        "is_system": True,
-    },
-    {
-        "name": UserRole.VIEWER.value,
-        "description": "Visor de solo lectura para cuadros de mando consolidados sin PII",
+        "description": (
+            "Analista de Monitoreo: ejecuta la operación diaria de la plataforma. Gestiona publicaciones "
+            "y objetivos, realiza verificaciones manuales, consulta funcionarios y produce reportes e "
+            "información de los tableros ejecutivo y operativo; sin acceso administrativo total."
+        ),
         "is_system": True,
     },
 ]
+
+# Roles eliminados en la simplificación: nombre legado -> rol de destino
+LEGACY_ROLE_MIGRATIONS: dict[str, str] = {
+    "MAE": UserRole.DIRECTOR.value,
+    "OPERATOR": UserRole.ANALYST.value,
+    "AUDITOR": UserRole.DIRECTOR.value,
+    "VIEWER": UserRole.DIRECTOR.value,
+}
 
 INITIAL_PERMISSIONS = [
     # Usuarios & IAM
@@ -81,27 +85,14 @@ INITIAL_PERMISSIONS = [
 
 ROLE_DEFAULT_PERMISSIONS: dict[str, list[str]] = {
     UserRole.SUPER_ADMIN.value: [p["code"] for p in INITIAL_PERMISSIONS],
-    UserRole.MAE.value: [
-        "dashboard:view_executive",
-        "reports:generate",
-        "audit:read",
-        "publications:read",
-        "employees:read",
-    ],
-    UserRole.AUDITOR.value: [
-        "audit:read",
-        "audit:export",
-        "dashboard:view_executive",
-        "reports:generate",
-        "publications:read",
-        "employees:read",
-    ],
     UserRole.DIRECTOR.value: [
         "dashboard:view_executive",
         "dashboard:view_operational",
         "reports:generate",
         "publications:read",
         "employees:read",
+        "audit:read",
+        "audit:export",
     ],
     UserRole.COMMUNICATIONS_LEAD.value: [
         "campaigns:manage",
@@ -115,25 +106,17 @@ ROLE_DEFAULT_PERMISSIONS: dict[str, list[str]] = {
     UserRole.ANALYST.value: [
         "verifications:execute",
         "publications:read",
+        "publications:manage",
         "dashboard:view_executive",
         "dashboard:view_operational",
         "reports:generate",
         "employees:read",
     ],
-    UserRole.OPERATOR.value: [
-        "publications:read",
-        "publications:manage",
-        "dashboard:view_operational",
-        "employees:read",
-    ],
-    UserRole.VIEWER.value: [
-        "dashboard:view_executive",
-    ],
 }
 
 
 async def seed_roles_and_permissions(session: AsyncSession) -> list[Role]:
-    """Crea los roles y permisos constitucionales si aún no existen y asocia los permisos predeterminados."""
+    """Crea/actualiza los roles y permisos del sistema, migra roles legados y sincroniza permisos por rol."""
     # 1. Sembrar Permisos
     db_permissions = {}
     for perm_data in INITIAL_PERMISSIONS:
@@ -144,9 +127,11 @@ async def seed_roles_and_permissions(session: AsyncSession) -> list[Role]:
             perm = Permission(**perm_data)
             session.add(perm)
             await session.flush()
+        elif perm.description != perm_data["description"]:
+            perm.description = perm_data["description"]
         db_permissions[perm.code] = perm
 
-    # 2. Sembrar Roles Constitucionales
+    # 2. Sembrar Roles Constitucionales (actualizando nombre/descripción existentes)
     seeded_roles = []
     for role_data in CONSTITUTIONAL_ROLES:
         stmt = select(Role).where(Role.name == role_data["name"])
@@ -156,22 +141,68 @@ async def seed_roles_and_permissions(session: AsyncSession) -> list[Role]:
             role = Role(**role_data)
             session.add(role)
             await session.flush()
+        else:
+            if role.description != role_data["description"]:
+                role.description = role_data["description"]
+            if role.is_system != role_data["is_system"]:
+                role.is_system = role_data["is_system"]
         seeded_roles.append(role)
 
-    # 3. Asociar Permisos Canónicos a cada Rol
-    for role in seeded_roles:
-        expected_codes = ROLE_DEFAULT_PERMISSIONS.get(role.name, [])
-        for code in expected_codes:
-            if code in db_permissions:
-                perm_id = db_permissions[code].id
-                chk = select(role_permissions.c.role_id).where(
-                    role_permissions.c.role_id == role.id,
-                    role_permissions.c.permission_id == perm_id,
+    roles_by_name = {role.name: role for role in seeded_roles}
+
+    # 2.1. Migrar usuarios y eliminar roles legados (MAE -> DIRECTOR, OPERATOR -> ANALYST)
+    for legacy_name, target_name in LEGACY_ROLE_MIGRATIONS.items():
+        stmt = select(Role).where(Role.name == legacy_name)
+        legacy_role = (await session.execute(stmt)).scalar_one_or_none()
+        if not legacy_role:
+            continue
+        target_role = roles_by_name.get(target_name)
+        if target_role:
+            legacy_user_ids = list(
+                (
+                    await session.execute(
+                        select(user_roles.c.user_id).where(user_roles.c.role_id == legacy_role.id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            for user_id in legacy_user_ids:
+                chk = select(user_roles.c.user_id).where(
+                    user_roles.c.user_id == user_id,
+                    user_roles.c.role_id == target_role.id,
                 )
                 if not (await session.execute(chk)).scalar_one_or_none():
                     await session.execute(
-                        role_permissions.insert().values(role_id=role.id, permission_id=perm_id)
+                        user_roles.insert().values(user_id=user_id, role_id=target_role.id)
                     )
+        await session.execute(delete(user_roles).where(user_roles.c.role_id == legacy_role.id))
+        await session.execute(
+            delete(role_permissions).where(role_permissions.c.role_id == legacy_role.id)
+        )
+        await session.delete(legacy_role)
+    await session.flush()
+
+    # 3. Sincronizar Permisos Canónicos de cada Rol
+    for role in seeded_roles:
+        expected_codes = ROLE_DEFAULT_PERMISSIONS.get(role.name, [])
+        expected_ids = [db_permissions[code].id for code in expected_codes if code in db_permissions]
+        if expected_ids:
+            await session.execute(
+                delete(role_permissions).where(
+                    role_permissions.c.role_id == role.id,
+                    role_permissions.c.permission_id.notin_(expected_ids),
+                )
+            )
+        for perm_id in expected_ids:
+            chk = select(role_permissions.c.role_id).where(
+                role_permissions.c.role_id == role.id,
+                role_permissions.c.permission_id == perm_id,
+            )
+            if not (await session.execute(chk)).scalar_one_or_none():
+                await session.execute(
+                    role_permissions.insert().values(role_id=role.id, permission_id=perm_id)
+                )
 
     await session.commit()
     return seeded_roles

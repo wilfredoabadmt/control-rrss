@@ -56,7 +56,7 @@ export const Header: React.FC<HeaderProps> = ({ title, onToggleSidebar, onOpenMa
         )}
 
         {/* User Pill Adaptable */}
-        <div className="header-user-pill" title={`${user?.full_name || 'Funcionario'} (${user?.roles?.join(', ') || 'VIEWER'})`}>
+        <div className="header-user-pill" title={`${user?.full_name || 'Funcionario'} (${user?.roles?.join(', ') || 'ANALYST'})`}>
           <div className="header-user-avatar">
             <User size={16} />
           </div>
@@ -65,7 +65,7 @@ export const Header: React.FC<HeaderProps> = ({ title, onToggleSidebar, onOpenMa
               {user?.full_name || 'Funcionario GAMEA'}
             </div>
             <div className="header-user-roles">
-              {user?.roles?.join(', ') || 'VIEWER'}
+              {user?.roles?.join(', ') || 'ANALYST'}
             </div>
           </div>
         </div>

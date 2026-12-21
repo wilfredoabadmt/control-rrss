@@ -190,6 +190,28 @@ class IAMService:
         )
 
     @staticmethod
+    async def _resolve_roles(db: AsyncSession, role_names: list[str]) -> list[Role]:
+        """Resuelve y valida una lista de nombres de rol; rechaza vacíos o desconocidos."""
+        cleaned_names: list[str] = []
+        for raw_name in role_names or []:
+            name = (raw_name or "").strip()
+            if name and name not in cleaned_names:
+                cleaned_names.append(name)
+        if not cleaned_names:
+            raise ValidationException("Debe asignar al menos un rol al usuario.")
+
+        stmt = select(Role).where(Role.name.in_(cleaned_names))
+        result = await db.execute(stmt)
+        roles_by_name = {role.name: role for role in result.scalars().all()}
+        unknown = [name for name in cleaned_names if name not in roles_by_name]
+        if unknown:
+            raise ValidationException(
+                f"Rol(es) no válido(s): {', '.join(unknown)}. "
+                "Los roles permitidos son: SUPER_ADMIN, DIRECTOR, COMMUNICATIONS_LEAD, ANALYST."
+            )
+        return [roles_by_name[name] for name in cleaned_names]
+
+    @staticmethod
     async def create_user(
         db: AsyncSession,
         user_in: UserCreate,
@@ -206,22 +228,8 @@ class IAMService:
         if not valid:
             raise ValidationException(err_msg or "Contraseña no cumple los requisitos de seguridad.")
 
-        # Asignar roles solicitados
-        roles = []
-        for r_name in user_in.role_names:
-            stmt = select(Role).where(Role.name == r_name)
-            result = await db.execute(stmt)
-            role = result.scalar_one_or_none()
-            if role:
-                roles.append(role)
-
-        if not roles:
-            # Asignar rol VIEWER por defecto (BR-IAM-007)
-            stmt = select(Role).where(Role.name == UserRole.VIEWER.value)
-            result = await db.execute(stmt)
-            default_role = result.scalar_one_or_none()
-            if default_role:
-                roles.append(default_role)
+        # Asignar y validar roles solicitados
+        roles = await IAMService._resolve_roles(db, user_in.role_names)
 
         ws_type = (user_in.workspace_type or "UNIT").upper().strip()
         if ws_type not in ("GLOBAL", "DIRECTION", "UNIT", "AUTONOMOUS"):
@@ -243,6 +251,7 @@ class IAMService:
             roles=roles,
         )
         db.add(new_user)
+        await db.flush()
 
         # Registrar auditoría (BR-IAM-010)
         await record_audit_event(
@@ -261,8 +270,9 @@ class IAMService:
                 "workspace_type": new_user.workspace_type,
             },
         )
-        await db.refresh(new_user)
-        return new_user
+        await db.commit()
+        refreshed = await IAMService.get_user_by_id(db, new_user.id)
+        return refreshed or new_user
 
     @staticmethod
     async def update_user(
@@ -306,16 +316,16 @@ class IAMService:
                     raise ValidationException(f"El correo '{new_email}' ya está registrado.")
                 user.email = new_email
         if user_in.password is not None and user_in.password.strip():
-            validate_password_complexity(user_in.password)
+            valid, err_msg = validate_password_complexity(user_in.password)
+            if not valid:
+                raise ValidationException(
+                    err_msg or "Contraseña no cumple los requisitos de seguridad."
+                )
             user.password_hash = hash_password(user_in.password)
             user.failed_login_attempts = 0
             user.locked_until = None
         if user_in.role_names is not None:
-            stmt = select(Role).where(Role.name.in_(user_in.role_names))
-            result = await db.execute(stmt)
-            new_roles = list(result.scalars().all())
-            if new_roles:
-                user.roles = new_roles
+            user.roles = await IAMService._resolve_roles(db, user_in.role_names)
 
         new_state = {
             "email": user.email,
@@ -327,6 +337,7 @@ class IAMService:
             "roles": [r.name for r in user.roles],
         }
 
+        await db.flush()
         await record_audit_event(
             db=db,
             action=AuditAction.UPDATE,
@@ -337,8 +348,9 @@ class IAMService:
             previous_state=previous_state,
             new_state=new_state,
         )
-        await db.refresh(user)
-        return user
+        await db.commit()
+        refreshed = await IAMService.get_user_by_id(db, user.id)
+        return refreshed or user
 
     @staticmethod
     async def assign_roles(
@@ -354,16 +366,12 @@ class IAMService:
 
         old_roles = [r.name for r in user.roles]
 
-        # Cargar los nuevos roles
-        stmt = select(Role).where(Role.name.in_(role_names))
-        result = await db.execute(stmt)
-        new_roles = list(result.scalars().all())
-
-        if not new_roles:
-            raise ValidationException("Al menos un rol válido debe ser asignado.")
+        # Cargar y validar los nuevos roles
+        new_roles = await IAMService._resolve_roles(db, role_names)
 
         user.roles = new_roles
 
+        await db.flush()
         await record_audit_event(
             db=db,
             action=AuditAction.UPDATE,
@@ -375,8 +383,9 @@ class IAMService:
             new_state={"roles": [r.name for r in new_roles]},
             details={"operation": "ASSIGN_ROLES"},
         )
-        await db.refresh(user)
-        return user
+        await db.commit()
+        refreshed = await IAMService.get_user_by_id(db, user.id)
+        return refreshed or user
 
     @staticmethod
     async def deactivate_user(
@@ -391,6 +400,7 @@ class IAMService:
 
         user.is_active = False
 
+        await db.flush()
         await record_audit_event(
             db=db,
             action=AuditAction.DELETE,
@@ -400,8 +410,9 @@ class IAMService:
             user_email=current_user.email,
             details={"operation": "DEACTIVATE_USER", "is_active": False},
         )
-        await db.refresh(user)
-        return user
+        await db.commit()
+        refreshed = await IAMService.get_user_by_id(db, user.id)
+        return refreshed or user
 
     @staticmethod
     async def list_users(

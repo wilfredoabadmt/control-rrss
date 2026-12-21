@@ -50,7 +50,7 @@ async def list_social_platforms(
 async def bind_social_account(
     req: BindSocialAccountRequest,
     db: AsyncSession = Depends(get_async_db),
-    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.COMMUNICATIONS_LEAD, UserRole.OPERATOR)),
+    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.COMMUNICATIONS_LEAD, UserRole.ANALYST)),
 ):
     """
     Vincula una cuenta social a un funcionario institucional (REQ-SAB-001).
@@ -68,7 +68,7 @@ async def unbind_social_account(
     account_id: uuid.UUID,
     req: UnbindSocialAccountRequest,
     db: AsyncSession = Depends(get_async_db),
-    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.COMMUNICATIONS_LEAD, UserRole.OPERATOR)),
+    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.COMMUNICATIONS_LEAD, UserRole.ANALYST)),
 ):
     """
     Desvincula una cuenta social preservando el historial de interacciones previas (REQ-SAB-003).
@@ -85,7 +85,7 @@ async def update_social_username(
     account_id: uuid.UUID,
     req: UpdateUsernameRequest,
     db: AsyncSession = Depends(get_async_db),
-    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.COMMUNICATIONS_LEAD, UserRole.OPERATOR)),
+    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.COMMUNICATIONS_LEAD, UserRole.ANALYST)),
 ):
     """
     Actualiza el username y crea registro inmutable en UsernameHistory (T-302 / REQ-SAB-002).

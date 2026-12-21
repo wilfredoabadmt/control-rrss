@@ -70,7 +70,7 @@ async def get_connector_configs(
 async def update_connector_configs(
     req: ConnectorConfigUpdateRequest,
     db: AsyncSession = Depends(get_async_db),
-    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.COMMUNICATIONS_LEAD, UserRole.OPERATOR)),
+    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.COMMUNICATIONS_LEAD, UserRole.ANALYST)),
 ):
     configs = await MonitoringHubService.update_connector_configs(db, req, current_user)
     return ConnectorConfigsResponse(configs=configs)
@@ -126,7 +126,7 @@ async def get_audience(
 async def add_monitored_person(
     person_in: MonitoredPersonCreate,
     db: AsyncSession = Depends(get_async_db),
-    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.COMMUNICATIONS_LEAD, UserRole.OPERATOR)),
+    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.COMMUNICATIONS_LEAD, UserRole.ANALYST)),
 ):
     return await MonitoringHubService.add_monitored_person(db, person_in, current_user)
 
@@ -139,7 +139,7 @@ async def add_monitored_person(
 async def bulk_import_audience(
     req: MonitoredPersonBulkImportRequest,
     db: AsyncSession = Depends(get_async_db),
-    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.COMMUNICATIONS_LEAD, UserRole.OPERATOR)),
+    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.COMMUNICATIONS_LEAD, UserRole.ANALYST)),
 ):
     return await MonitoringHubService.bulk_import_audience(db, req, current_user)
 
@@ -156,7 +156,7 @@ async def bulk_import_audience(
 async def run_social_sync(
     req: RunSyncRequest,
     db: AsyncSession = Depends(get_async_db),
-    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.COMMUNICATIONS_LEAD, UserRole.OPERATOR, UserRole.DIRECTOR, UserRole.ANALYST)),
+    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.COMMUNICATIONS_LEAD, UserRole.DIRECTOR, UserRole.ANALYST)),
 ):
     return await MonitoringHubService.run_social_sync(db, req, current_user)
 
@@ -213,7 +213,6 @@ async def verify_employee_activity(
         require_roles(
             UserRole.SUPER_ADMIN,
             UserRole.COMMUNICATIONS_LEAD,
-            UserRole.OPERATOR,
             UserRole.DIRECTOR,
             UserRole.ANALYST,
         )
@@ -234,7 +233,6 @@ async def verify_employee_activity_bulk(
         require_roles(
             UserRole.SUPER_ADMIN,
             UserRole.COMMUNICATIONS_LEAD,
-            UserRole.OPERATOR,
             UserRole.DIRECTOR,
             UserRole.ANALYST,
         )
@@ -278,7 +276,6 @@ async def import_reactions_batch(
         require_roles(
             UserRole.SUPER_ADMIN,
             UserRole.COMMUNICATIONS_LEAD,
-            UserRole.OPERATOR,
             UserRole.DIRECTOR,
             UserRole.ANALYST,
         )
@@ -299,7 +296,6 @@ async def import_comments_batch(
         require_roles(
             UserRole.SUPER_ADMIN,
             UserRole.COMMUNICATIONS_LEAD,
-            UserRole.OPERATOR,
             UserRole.DIRECTOR,
             UserRole.ANALYST,
         )
@@ -320,7 +316,6 @@ async def auto_capture_post(
         require_roles(
             UserRole.SUPER_ADMIN,
             UserRole.COMMUNICATIONS_LEAD,
-            UserRole.OPERATOR,
             UserRole.DIRECTOR,
             UserRole.ANALYST,
         )

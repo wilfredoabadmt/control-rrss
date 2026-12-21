@@ -74,7 +74,6 @@ async def trigger_auto_verification(
             UserRole.SUPER_ADMIN,
             UserRole.COMMUNICATIONS_LEAD,
             UserRole.ANALYST,
-            UserRole.OPERATOR,
         )
     ),
 ):

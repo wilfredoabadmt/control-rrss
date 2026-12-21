@@ -39,7 +39,6 @@ async def ingest_interaction(
             UserRole.SUPER_ADMIN,
             UserRole.COMMUNICATIONS_LEAD,
             UserRole.ANALYST,
-            UserRole.OPERATOR,
         )
     ),
 ):

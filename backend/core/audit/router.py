@@ -55,10 +55,10 @@ async def list_audit_events(
     from_date: datetime | None = Query(None, description="Fecha inicial UTC"),
     to_date: datetime | None = Query(None, description="Fecha final UTC"),
     db: AsyncSession = Depends(get_async_db),
-    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.AUDITOR)),
+    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.DIRECTOR)),
 ):
     """
-    Consulta paginada de trazas de auditoría. Exclusivo para AUDITOR y SUPER_ADMIN.
+    Consulta paginada de trazas de auditoría. Exclusivo para DIRECTOR y SUPER_ADMIN.
     """
     query = select(AuditEvent)
     count_query = select(func.count()).select_from(AuditEvent)
@@ -103,7 +103,7 @@ async def export_audit_events_csv(
     from_date: datetime | None = None,
     to_date: datetime | None = None,
     db: AsyncSession = Depends(get_async_db),
-    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.AUDITOR)),
+    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.DIRECTOR)),
 ):
     """
     Exportación de eventos de auditoría a archivo CSV descargable.

@@ -85,6 +85,7 @@ class CaptureMethod(StrEnum):
     POLLING = "POLLING"
     MANUAL_IMPORT = "MANUAL_IMPORT"
     BACKFILL = "BACKFILL"
+    EXTENSION_AUTO_CAPTURE = "EXTENSION_AUTO_CAPTURE"
 
 
 class BindingStatus(StrEnum):
@@ -117,16 +118,16 @@ class SocialPlatformType(StrEnum):
 
 class UserRole(StrEnum):
     """
-    Roles del sistema (Principio XVII y Perfil Ejecutivo MAE).
+    Roles del sistema (4 roles simplificados).
+    - SUPER_ADMIN: Administrador del Sistema (control total sobre usuarios, seguridad y configuración).
+    - DIRECTOR: Director / Autoridad (supervisión ejecutiva, tablero MAE, reportes, funcionarios y auditoría en solo lectura).
+    - COMMUNICATIONS_LEAD: Responsable de Comunicación (campañas, cuentas oficiales, publicaciones y usuarios).
+    - ANALYST: Analista de Monitoreo (operación, extracción de datos, verificaciones y funcionarios).
     """
     SUPER_ADMIN = "SUPER_ADMIN"
-    MAE = "MAE"
-    AUDITOR = "AUDITOR"
     DIRECTOR = "DIRECTOR"
     COMMUNICATIONS_LEAD = "COMMUNICATIONS_LEAD"
     ANALYST = "ANALYST"
-    OPERATOR = "OPERATOR"
-    VIEWER = "VIEWER"
 
 
 class AuditAction(StrEnum):

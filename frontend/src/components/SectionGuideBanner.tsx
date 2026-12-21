@@ -72,7 +72,7 @@ const QUICK_GUIDES: Record<string, QuickGuide> = {
         'Apoya a Despacho en la exportación o impresión del informe de gabinete.',
       ],
       director: [
-        'Este panel es de acceso reservado para la MAE y el Super Administrador.',
+        'Este panel es de acceso reservado para el Director / Autoridad y el Administrador del Sistema.',
         'Tu dirección será evaluada aquí en las reuniones semanales de gabinete.',
         'Mantén tu cumplimiento por encima del 75% en "Analítica" para figurar en verde.',
       ],
@@ -223,13 +223,13 @@ const QUICK_GUIDES: Record<string, QuickGuide> = {
       ],
       director: [
         'En esta sección puedes ver los conectores activos y tus datos de cuenta.',
-        'Si necesitas que un analista de tu oficina tenga acceso, solicítalo al Super Admin.',
+        'Si necesitas que un analista de tu oficina tenga acceso, solicítalo al Administrador del Sistema.',
         'Comprueba que tu usuario tenga asignada correctamente tu Dirección oficial.',
       ],
       operator: [
         'Consulta el estado de las credenciales de Facebook y TikTok.',
-        'Si un token expira, notifica al Super Administrador para su renovación inmediata.',
-        'Verifica que tus permisos de operador te permitan registrar verificaciones.',
+        'Si un token expira, notifica al Administrador del Sistema para su renovación inmediata.',
+        'Verifica que tus permisos de Analista de Monitoreo te permitan registrar verificaciones.',
       ],
     },
   },
@@ -270,7 +270,7 @@ export const SectionGuideBanner: React.FC<SectionGuideBannerProps> = ({
   const initialPerspective: RolePerspective = (() => {
     if (user?.roles?.includes(UserRole.SUPER_ADMIN)) return 'superadmin';
     if (user?.roles?.includes(UserRole.DIRECTOR) || user?.roles?.includes(UserRole.COMMUNICATIONS_LEAD)) return 'director';
-    if (user?.roles?.includes(UserRole.OPERATOR) || user?.roles?.includes(UserRole.ANALYST)) return 'operator';
+    if (user?.roles?.includes(UserRole.ANALYST)) return 'operator';
     return 'general';
   })();
 
@@ -470,9 +470,9 @@ export const SectionGuideBanner: React.FC<SectionGuideBannerProps> = ({
       >
         {[
           { id: 'general', label: 'Guía General', icon: HelpCircle },
-          { id: 'superadmin', label: '⚡ Como Super Admin', icon: Zap },
-          { id: 'director', label: '🏛️ Como Director / Jefe', icon: UserCheck },
-          { id: 'operator', label: '✍️ Como Operador / Analista', icon: Users },
+          { id: 'superadmin', label: '⚡ Como Administrador del Sistema', icon: Zap },
+          { id: 'director', label: '🏛️ Como Director / Autoridad', icon: UserCheck },
+          { id: 'operator', label: '✍️ Como Analista de Monitoreo', icon: Users },
         ].map((tab) => {
           const isCurrent = perspective === tab.id;
           return (

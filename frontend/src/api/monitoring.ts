@@ -2,7 +2,6 @@ import { apiClient } from './client';
 import {
   ActivityMatrixResponse,
   CaptureHistoryResponse,
-  CaptureSourceItem,
   ConnectorConfigItem,
   ConnectorConfigsResponse,
   ConnectorsDiagnosticResponse,

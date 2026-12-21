@@ -2,7 +2,6 @@ import React from 'react';
 import {
   Activity,
   BarChart3,
-  Crown,
   FileSpreadsheet,
   Layers,
   LucideIcon,
@@ -61,8 +60,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
         UserRole.DIRECTOR,
         UserRole.COMMUNICATIONS_LEAD,
         UserRole.ANALYST,
-        UserRole.OPERATOR,
-        UserRole.AUDITOR,
       ],
     },
     {
@@ -74,34 +71,31 @@ export const Sidebar: React.FC<SidebarProps> = ({
         UserRole.DIRECTOR,
         UserRole.COMMUNICATIONS_LEAD,
         UserRole.ANALYST,
-        UserRole.OPERATOR,
-        UserRole.AUDITOR,
-        UserRole.VIEWER,
       ],
     },
     {
       id: 'interactions',
       label: 'Registro de Reacciones',
       icon: MessageSquare,
-      roles: [UserRole.SUPER_ADMIN, UserRole.DIRECTOR, UserRole.COMMUNICATIONS_LEAD, UserRole.ANALYST, UserRole.OPERATOR],
+      roles: [UserRole.SUPER_ADMIN, UserRole.DIRECTOR, UserRole.COMMUNICATIONS_LEAD, UserRole.ANALYST],
     },
     {
       id: 'publications',
       label: 'Publicaciones Oficiales',
       icon: Radio,
-      roles: [UserRole.SUPER_ADMIN, UserRole.DIRECTOR, UserRole.COMMUNICATIONS_LEAD, UserRole.ANALYST, UserRole.OPERATOR],
+      roles: [UserRole.SUPER_ADMIN, UserRole.DIRECTOR, UserRole.COMMUNICATIONS_LEAD, UserRole.ANALYST],
     },
     {
       id: 'employees',
       label: 'Padrón de Personal',
       icon: Users,
-      roles: [UserRole.SUPER_ADMIN, UserRole.DIRECTOR, UserRole.COMMUNICATIONS_LEAD, UserRole.ANALYST, UserRole.OPERATOR],
+      roles: [UserRole.SUPER_ADMIN, UserRole.DIRECTOR, UserRole.COMMUNICATIONS_LEAD, UserRole.ANALYST],
     },
     {
       id: 'reports',
       label: 'Reportes Oficiales',
       icon: FileSpreadsheet,
-      roles: [UserRole.SUPER_ADMIN, UserRole.AUDITOR, UserRole.DIRECTOR, UserRole.COMMUNICATIONS_LEAD, UserRole.ANALYST],
+      roles: [UserRole.SUPER_ADMIN, UserRole.DIRECTOR, UserRole.COMMUNICATIONS_LEAD, UserRole.ANALYST],
     },
     {
       id: 'admin',
@@ -113,7 +107,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id: 'audit',
       label: 'Historial de Actividad',
       icon: ShieldAlert,
-      roles: [UserRole.SUPER_ADMIN, UserRole.AUDITOR],
+      roles: [UserRole.SUPER_ADMIN, UserRole.DIRECTOR],
     },
   ];
 

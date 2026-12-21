@@ -135,7 +135,7 @@ async def get_my_profile(current_user: CurrentUserDep):
 async def list_users(
     pagination: PaginationDep,
     db: AsyncSession = Depends(get_async_db),
-    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.AUDITOR, UserRole.DIRECTOR)),
+    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.DIRECTOR, UserRole.COMMUNICATIONS_LEAD)),
 ):
     """
     Consulta paginada de usuarios institucionales.
@@ -179,10 +179,10 @@ async def get_user(
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Usuario no encontrado.")
 
-    # Control de acceso: Solo el mismo usuario, SUPER_ADMIN, AUDITOR, DIRECTOR o COMMUNICATIONS_LEAD pueden consultarlo
+    # Control de acceso: Solo el mismo usuario, SUPER_ADMIN, DIRECTOR o COMMUNICATIONS_LEAD pueden consultarlo
     is_self = current_user.id == user.id
     user_roles_set = {r.name for r in current_user.roles}
-    privileged = {UserRole.SUPER_ADMIN.value, UserRole.AUDITOR.value, UserRole.DIRECTOR.value, UserRole.COMMUNICATIONS_LEAD.value}
+    privileged = {UserRole.SUPER_ADMIN.value, UserRole.DIRECTOR.value, UserRole.COMMUNICATIONS_LEAD.value}
     if not is_self and not user_roles_set.intersection(privileged):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Permisos insuficientes.")
 
@@ -204,6 +204,8 @@ async def update_user(
         return UserResponse.model_validate(user)
     except EntityNotFoundException as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=e.message) from e
+    except ValidationException as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.message) from e
 
 
 @users_router.patch("/{user_id}/roles", response_model=UserResponse)
@@ -249,7 +251,7 @@ async def list_roles(
     current_user: User = Depends(get_current_user),
 ):
     """
-    Retorna el catálogo de los 7 roles constitucionales y sus permisos.
+    Retorna el catálogo de los 4 roles del sistema y sus permisos.
     """
     stmt = select(Role).options(selectinload(Role.permissions)).order_by(Role.name)
     result = await db.execute(stmt)

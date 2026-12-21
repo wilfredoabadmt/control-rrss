@@ -20,7 +20,7 @@ import { analyticsApi, AnalyticsOverviewResponse, DirectionRankingItem } from '.
 
 export const MaeExecutiveDashboardPage: React.FC = () => {
   const { hasRole } = useAuth();
-  const isAuthorized = hasRole([UserRole.MAE, UserRole.SUPER_ADMIN]);
+  const isAuthorized = hasRole([UserRole.DIRECTOR, UserRole.SUPER_ADMIN]);
 
   const [loading, setLoading] = useState<boolean>(true);
   const [data, setData] = useState<AnalyticsOverviewResponse | null>(null);
@@ -65,7 +65,7 @@ export const MaeExecutiveDashboardPage: React.FC = () => {
     return { topRanked: top, midRanked: mid, lowRanked: low, sortedRankings: sorted };
   }, [data]);
 
-  // Si no está autorizado (no es MAE ni SUPER_ADMIN)
+  // Si no está autorizado (solo DIRECTOR o SUPER_ADMIN)
   if (!isAuthorized) {
     return (
       <div style={{ padding: '40px 20px', maxWidth: '800px', margin: '0 auto', textAlign: 'center' }}>
@@ -93,7 +93,7 @@ export const MaeExecutiveDashboardPage: React.FC = () => {
             <ShieldAlert size={36} />
           </div>
           <h2 style={{ fontSize: '1.5rem', fontWeight: 800, color: '#fff', marginBottom: '10px' }}>
-            Acceso Reservado Exclusivamente a la MAE
+            Acceso Reservado a Dirección / Autoridad
           </h2>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.95rem', lineHeight: 1.6, maxWidth: '560px', margin: '0 auto' }}>
             Este módulo estratégico contiene información confidencial de gabinete y toma de decisiones de la Máxima Autoridad
@@ -194,7 +194,7 @@ Gobierno Autónomo Municipal de El Alto`;
                   Despacho de la Máxima Autoridad Ejecutiva
                 </span>
                 <span style={{ fontSize: '0.75rem', color: 'var(--text-faint)' }}>
-                  Acceso Restringido: MAE &amp; Super Admin
+                  Acceso Restringido: Director / Autoridad &amp; Administrador del Sistema
                 </span>
               </div>
               <h1 style={{ fontSize: '1.65rem', fontWeight: 900, color: '#fff', margin: '6px 0 2px', letterSpacing: '-0.02em' }}>

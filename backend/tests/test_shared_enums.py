@@ -51,20 +51,16 @@ def test_sync_job_status_has_exact_ten_canonical_states():
     assert actual_states == expected_states
 
 
-def test_user_roles_has_exact_seven_constitutional_roles():
-    """Principio XVII: Los 7 roles de acceso del sistema."""
+def test_user_roles_has_exact_four_simplified_roles():
+    """Catálogo simplificado: 4 roles de acceso del sistema."""
     expected_roles = {
         "SUPER_ADMIN",
-        "MAE",
-        "AUDITOR",
         "DIRECTOR",
         "COMMUNICATIONS_LEAD",
         "ANALYST",
-        "OPERATOR",
-        "VIEWER",
     }
     actual_roles = {e.value for e in UserRole}
-    assert len(UserRole) == 8
+    assert len(UserRole) == 4
     assert actual_roles == expected_roles
 
 
@@ -92,5 +88,5 @@ def test_verification_status():
 
 def test_capture_methods():
     """Verifica métodos de captura técnica."""
-    expected_methods = {"WEBHOOK", "POLLING", "MANUAL_IMPORT", "BACKFILL"}
+    expected_methods = {"WEBHOOK", "POLLING", "MANUAL_IMPORT", "BACKFILL", "EXTENSION_AUTO_CAPTURE"}
     assert {e.value for e in CaptureMethod} == expected_methods

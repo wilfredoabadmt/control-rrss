@@ -85,10 +85,10 @@ const SECTIONS_DATA: SectionInfo[] = [
   {
     id: 'mae-dashboard',
     title: 'Tablero de Decisiones MAE',
-    badge: 'Exclusivo MAE y Despacho',
+    badge: 'Exclusivo Director / Autoridad y Despacho',
     icon: Crown,
     purpose:
-      'Tablero de decisiones de alto nivel reservado para la Máxima Autoridad Ejecutiva (Alcaldesa / Despacho) y el Super Administrador. Evalúa el semáforo institucional de Secretarías y Direcciones para orientar decisiones de gabinete y emitir instrucciones formales.',
+      'Tablero de decisiones de alto nivel reservado para la Máxima Autoridad Ejecutiva (Alcaldesa / Despacho), el rol Director / Autoridad y el Administrador del Sistema. Evalúa el semáforo institucional de Secretarías y Direcciones para orientar decisiones de gabinete y emitir instrucciones formales.',
     steps: [
       {
         title: '1. Evaluar el Compromiso Global Municipal',
@@ -122,7 +122,7 @@ const SECTIONS_DATA: SectionInfo[] = [
       },
     ],
     tips: [
-      'Este panel es invisible para operadores y personal regular; solo tienen acceso la MAE y el Super Administrador.',
+      'Este panel es invisible para analistas y personal regular; solo tienen acceso el Director / Autoridad y el Administrador del Sistema.',
       'Sirve como instrumento de gestión y articulación, permitiendo felicitar a las secretarías comprometidas y exigir mayor trabajo a las rezagadas.',
     ],
   },
@@ -346,17 +346,17 @@ const SECTIONS_DATA: SectionInfo[] = [
     badge: 'Administración del Sistema',
     icon: Settings,
     purpose:
-      'Gestión de usuarios del sistema (cuentas de acceso de directores y operadores) y configuración de las credenciales de conexión con Facebook y TikTok.',
+      'Gestión de usuarios del sistema (cuentas de acceso con roles simplificados) y configuración de las credenciales de conexión con Facebook y TikTok.',
     steps: [
       {
         title: '1. Crear usuarios que accederán al sistema',
         description:
-          'Haz clic en "Nuevo Usuario", ingresa su correo institucional y asígnale su rol (Director, Analista, Operador o Superadministrador).',
+          'Haz clic en "Nuevo Usuario", ingresa su correo institucional y asígnale su rol: Administrador del Sistema, Director / Autoridad, Responsable de Comunicación, Analista de Monitoreo, Auditor o Consulta.',
       },
       {
         title: '2. Delimitar el ámbito de trabajo',
         description:
-          'Si el usuario es Director de Comunicación, asígnale esa Dirección para que el sistema solo le permita ver y gestionar a su personal correspondiente.',
+          'Selecciona el ámbito del usuario (global, dirección, unidad o autónomo) para que el sistema solo le permita ver y gestionar la información que le corresponde.',
       },
       {
         title: '3. Gestionar los Tokens de Redes Sociales',

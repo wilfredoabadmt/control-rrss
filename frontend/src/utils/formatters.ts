@@ -92,12 +92,10 @@ export const VERIFICATION_STATUS_LABELS: Record<string, { label: string; descrip
 };
 
 export const USER_ROLE_LABELS: Record<string, string> = {
-  SUPER_ADMIN: 'Super Administrador',
-  COMMUNICATIONS_LEAD: 'Líder de Comunicación',
+  SUPER_ADMIN: 'Administrador del Sistema',
+  DIRECTOR: 'Director / Autoridad',
+  COMMUNICATIONS_LEAD: 'Responsable de Comunicación',
   ANALYST: 'Analista de Monitoreo',
-  DIRECTOR: 'Director Municipal',
-  AUDITOR: 'Auditor General',
-  OPERATOR: 'Operador Técnico',
 };
 
 export const AUDIT_ACTION_LABELS: Record<string, string> = {

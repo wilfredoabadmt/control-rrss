@@ -44,7 +44,7 @@ class UserBase(BaseModel):
 
 class UserCreate(UserBase):
     password: str = Field(..., min_length=12, description="Contraseña institucional (mínimo 12 caracteres)")
-    role_names: list[str] = Field(default=["VIEWER"], description="Roles asignados inicialmente")
+    role_names: list[str] = Field(default=["ANALYST"], description="Roles asignados inicialmente")
 
 
 class UserUpdate(BaseModel):
@@ -54,7 +54,7 @@ class UserUpdate(BaseModel):
     assigned_direction: str | None = None
     assigned_unit: str | None = None
     workspace_type: str | None = None
-    password: str | None = Field(None, min_length=6, description="Nueva contraseña si se desea actualizar")
+    password: str | None = Field(None, min_length=12, description="Nueva contraseña si se desea actualizar")
     role_names: list[str] | None = Field(None, description="Lista de roles asignados al usuario")
 
 
