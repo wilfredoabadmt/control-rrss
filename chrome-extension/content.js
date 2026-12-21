@@ -124,10 +124,14 @@ window.__gameaCapturePostData = async function () {
 
   function isFacebookProfileUrl(url) {
     const u = parseUrl(url);
+    if (!u) return false;
     if (!isFacebookHost(u)) return false;
     if (isPostLink(url)) return false;
     const path = u.pathname.replace(/\/+$/, '');
     if (!path) return false;
+    // URLs de perfil relativas comunes en diálogos de reacciones
+    // Incluir tanto id como mid (marker ID)
+    if (/^\/(?:profile\.php\?id=|profile\.php\?mid=|profile\?id=|profile\?mid=)/i.test(u.pathname + '?' + u.search)) return true;
     if (/^\/groups\/[^/]+\/user\/[^/]+/i.test(path)) return true;
     if (
       /^\/(?:reactions?|hashtag|search|home\.php|login|login\.php|settings|notifications|messages|friends|bookmarks|watch|reels?|stories|story|share|help|policy|policies|privacy|terms|about|groups?|events?|marketplace|gaming|fundraisers?|ads|business|developers|instagram|connect)(?:\/|$)/i.test(
@@ -137,6 +141,75 @@ window.__gameaCapturePostData = async function () {
       return false;
     }
     return true;
+  }
+
+  // Detectar URLs relativas de perfil en diálogos de reacciones
+  // Función auxiliar para verificar si un href (relativo o absoluto) es de perfil
+  function _isProfilePath(href) {
+    if (!href || typeof href !== 'string') return false;
+    // Patrones de URLs de perfil relativas y absolutas
+    // Nota: para URLs absolutas, el pathname ya incluye el path, y el search incluye el query
+    if (/^\/(?:profile\.php\?mid=|profile\.php\?id=|profile\?mid=|profile\?id=|user\?id=|user\/\d+)/i.test(href)) return true;
+    // Para URLs absolutas, extraer pathname + search
+    try {
+      const urlObj = new URL(href);
+      const pathAndQuery = urlObj.pathname + '?' + urlObj.search;
+      if (/^\/(?:profile\.php\?mid=|profile\.php\?id=|profile\?mid=|profile\?id=|user\?id=|user\/\d+)/i.test(pathAndQuery)) return true;
+    } catch (_) {}
+    return false;
+  }
+
+  function isRelativeProfileLink(el) {
+    if (!el) return false;
+    const tagName = el.tagName ? el.tagName.toUpperCase() : '';
+
+    if (tagName === 'A') {
+      // Para elementos <a>, primero intentar getAttribute para obtener el valor original (relativo)
+      const attrHref = el.getAttribute('href');
+      if (attrHref && typeof attrHref === 'string') {
+        if (_isProfilePath(attrHref)) return true;
+      }
+      // Si getAttribute no devuelve nada o no coincide, usar el.href absoluto
+      // (el href del navegador convierte relativo -> absoluto)
+      const absoluteHref = el.href || '';
+      if (absoluteHref && _isProfilePath(absoluteHref)) return true;
+      // Verificar si el pathname+search del href absoluto coincide con patrones de perfil
+      if (absoluteHref.startsWith('https://www.facebook.com/')) {
+        try {
+          const urlObj = new URL(absoluteHref);
+          const pathAndQuery = urlObj.pathname + '?' + urlObj.search;
+          if (/^\/(?:profile\.php\?mid=|profile\.php\?id=|profile\?mid=|profile\?id=|user\?id=|user\/\d+)/i.test(pathAndQuery)) return true;
+        } catch (_) {}
+      }
+    } else {
+      const href = el.getAttribute('href') || '';
+      if (_isProfilePath(href)) return true;
+    }
+    return false;
+  }
+
+  // Validar si un enlace podría ser un perfil válido en el contexto de reacciones
+  function isLikelyProfileLink(el) {
+    if (!el) return false;
+    const href = el.href || el.getAttribute('href') || '';
+    if (!href) return false;
+
+    // URLs absolutas válidas
+    if (isFacebookProfileUrl(href)) return true;
+
+    // URLs relativas de perfil
+    if (isRelativeProfileLink(el)) return true;
+
+    // Enlaces sin href pero con texto que parece nombre (role="link" sin href)
+    if (!href && el.getAttribute('role') === 'link') {
+      const txt = cleanText(el.innerText || el.textContent || '');
+      if (txt.length >= 2 && txt.length <= 80 && /\p{L}/u.test(txt)) {
+        // Verificar que no sea texto de UI
+        if (!isUiLabel(txt)) return true;
+      }
+    }
+
+    return false;
   }
 
   function profileKey(url, name) {
@@ -211,6 +284,11 @@ window.__gameaCapturePostData = async function () {
       ''
     );
     s = s.replace(/\s*\((?:autor|author|admin|administrador|top fan|fan destacado)\)\s*$/i, '');
+    // Limpiar términos de reacción de Facebook: " - Me gusta", " - Me asombra", etc.
+    s = s.replace(/\s*[-•]\s*(?:me\s+)?(?:gusta|encanta|importa|divierte|asombra|entristece|entristiece|enoja|amo|amor|like|love|care|haha|wow|sad|angry)\s*$/i, '');
+    s = s.replace(/\s*\(\s*(?:me\s+)?(?:gusta|encanta|importa|divierte|asombra|entristiece|entristece|enoja|amo|amor|like|love|care|haha|wow|sad|angry)\s*\)\s*$/i, '');
+    // Limpieza adicional para textos como "Nombre - Me gusta" donde el patrón anterior no funciona
+    s = s.replace(/^([A-Z][a-záéíóúñ]+(?:\s+[A-Z][a-záéíóúñ]+)*)\s*[-•]\s*(?:me\s+)?(?:gusta|encanta|importa|divierte|asombra|entristiece|entristece|enoja|amo|amor|like|love|care|haha|wow|sad|angry)\b.*$/i, '$1');
     return cleanText(s);
   }
 
@@ -317,6 +395,8 @@ window.__gameaCapturePostData = async function () {
   function isReactionHeadingText(txt) {
     const s = cleanText(txt);
     if (!s) return false;
+    // Excluir headings que indican "0" reacciones (son filtros, no headings reales)
+    if (/reacciones?|reaction/i.test(s) && /\b0\b/.test(s)) return false;
     if (
       /^(todas las reacciones|reacciones|reactions|all reactions|personas que reaccionaron|people who reacted)(\s*\(?\d[\d.,\s]*(?:mil|millones?|k|m|b)?\)?)?$/i.test(
         s
@@ -330,6 +410,8 @@ window.__gameaCapturePostData = async function () {
   function isReactionHeadingLike(txt) {
     const s = cleanText(txt);
     if (!s || s.length > 120) return false;
+    // Excluir headings que indican "0" reacciones (son filtros, no headings reales)
+    if (/reacciones?|reaction/i.test(s) && /\b0\b/.test(s)) return false;
     if (/notificaci|notification|mensaje|message|comentario|comment/i.test(s)) return false;
     return (
       isReactionHeadingText(s) ||
@@ -343,6 +425,8 @@ window.__gameaCapturePostData = async function () {
     const label = cleanText((root.getAttribute && root.getAttribute('aria-label')) || '');
     if (label) {
       if (REACTION_SUMMARY_LABEL_ROOT.test(label) || REACTION_COUNT_WORD.test(label)) return true;
+      // Excluir headings que indican "0" reacciones (son filtros, no headings reales)
+      if (/reacciones?|reaction/i.test(label) && /\b0\b/.test(label)) return false;
       if (
         /reacci[oó]n|reaction|reaccionaron|reacted/i.test(label) &&
         !/notificaci|notification|comentario|comment/i.test(label)
@@ -397,6 +481,8 @@ window.__gameaCapturePostData = async function () {
     const label = cleanText(dlg.getAttribute('aria-label') || '');
     if (REACTION_SUMMARY_LABEL_ROOT.test(label) || REACTION_COUNT_WORD.test(label)) return true;
     if (/^(ver qui[eé]n reaccion[oó]|qui[eé]n reaccion[oó]|who reacted)/i.test(label)) return true;
+    // Excluir headings que indican "0" reacciones (son filtros, no headings reales)
+    if (/reacciones?|reaction/i.test(label) && /\b0\b/.test(label)) return false;
     if (
       /reacci[oó]n|reaction|reaccionaron|reacted/i.test(label) &&
       !/notificaci|notification|comentario|comment/i.test(label)
@@ -452,7 +538,9 @@ window.__gameaCapturePostData = async function () {
     let count = 0;
     for (const a of root.querySelectorAll('a[href], [role="link"][href]')) {
       const url = a.href || a.getAttribute('href') || '';
-      if (url && isFacebookProfileUrl(url)) count += 1;
+      const isAbsProfile = isFacebookProfileUrl(url);
+      const isRelProfile = isRelativeProfileLink(a);
+      if (url && (isAbsProfile || isRelProfile)) count += 1;
     }
     return count;
   }
@@ -909,7 +997,10 @@ window.__gameaCapturePostData = async function () {
       // Buscar un enlace de perfil cercano o en contenedores visibles
       const container = el.closest('[role="dialog"], [role="feed"], main, body, [role="article"], [role="list"]');
       if (container) {
-        const profileLinks = Array.from(container.querySelectorAll('a[href]')).filter((a) => isFacebookProfileUrl(a.href || ''));
+        const profileLinks = Array.from(container.querySelectorAll('a[href]')).filter((a) => {
+          const href = a.href || '';
+          return isFacebookProfileUrl(href) || isRelativeProfileLink(a);
+        });
         if (profileLinks.length > 0) {
           const target = getClickableTarget(container) || container;
           if (scope.root && !scope.root.contains(target)) continue;
@@ -1062,10 +1153,14 @@ window.__gameaCapturePostData = async function () {
   function collectReactionsFromRoot(root) {
     if (!root) return;
 
-    // Primera pasada: enlaces de perfil directos
+    // Primera pasada: enlaces de perfil directos (URLs absolutas y relativas)
     for (const a of root.querySelectorAll('a[href], [role="link"][href]')) {
       const url = a.href || a.getAttribute('href') || '';
-      if (!url || !isFacebookProfileUrl(url)) continue;
+      if (!url) continue;
+      // Aceptar URLs absolutas válidas o URLs relativas que podrían ser perfiles
+      const isAbsProfile = isFacebookProfileUrl(url);
+      const isRelProfile = isRelativeProfileLink(a);
+      if (!isAbsProfile && !isRelProfile) continue;
       const sig = elementSignature(a);
       if (seenReactionElemSignature.get(a) === sig) continue;
       const name = chooseNameText(a);
@@ -1100,7 +1195,10 @@ window.__gameaCapturePostData = async function () {
       // Buscar enlace de perfil dentro de la fila que no esté ya procesado
       const allProfileLinksInRow = Array.from(
         row.querySelectorAll('a[href], [role="link"][href]')
-      ).filter((a) => isFacebookProfileUrl(a.href || a.getAttribute('href') || ''));
+      ).filter((a) => {
+        const href = a.href || a.getAttribute('href') || '';
+        return isFacebookProfileUrl(href) || isRelativeProfileLink(a);
+      });
 
       const profileLinkInRow = allProfileLinksInRow.find((a) => {
         const linkSig = elementSignature(a);
@@ -1134,7 +1232,10 @@ window.__gameaCapturePostData = async function () {
       // pero excluir los que ya fueron procesados como parte de otra fila
       const container = row.closest('[role="dialog"], [role="feed"], main, body, [role="article"], [role="list"]');
       if (container) {
-        const containerProfileLinks = Array.from(container.querySelectorAll('a[href]')).filter((a) => isFacebookProfileUrl(a.href || ''));
+        const containerProfileLinks = Array.from(container.querySelectorAll('a[href]')).filter((a) => {
+          const href = a.href || '';
+          return isFacebookProfileUrl(href) || isRelativeProfileLink(a);
+        });
         // Buscar un enlace de perfil que no esté ya procesado
         for (const link of containerProfileLinks) {
           const sig = elementSignature(link);
@@ -1340,7 +1441,10 @@ window.__gameaCapturePostData = async function () {
 
       // Buscar enlaces de perfil dentro del elemento o su contenedor
       const container = el.closest('[role="dialog"], [role="feed"], main, body, [role="article"]') || document;
-      const profileLinksInContainer = Array.from(container.querySelectorAll('a[href]')).filter((a) => isFacebookProfileUrl(a.href || ''));
+      const profileLinksInContainer = Array.from(container.querySelectorAll('a[href]')).filter((a) => {
+        const href = a.href || '';
+        return isFacebookProfileUrl(href) || isRelativeProfileLink(a);
+      });
       if (profileLinksInContainer.length === 0) return;
 
       candidates.add(el);
@@ -1353,7 +1457,10 @@ window.__gameaCapturePostData = async function () {
       if (isInsideCommentBlock(el)) return;
       if (isInsideCommentBlock(el)) return;
 
-      const profileLinks = Array.from(el.querySelectorAll('a[href]')).filter((a) => isFacebookProfileUrl(a.href || ''));
+      const profileLinks = Array.from(el.querySelectorAll('a[href]')).filter((a) => {
+          const href = a.href || '';
+          return isFacebookProfileUrl(href) || isRelativeProfileLink(a);
+        });
       if (profileLinks.length > 0 && el.querySelectorAll('[role="listitem"], [role="article"]').length > 0) {
         candidates.add(el);
       }
@@ -1402,7 +1509,9 @@ window.__gameaCapturePostData = async function () {
       const url = a.href || '';
       addSampleLink(txt, url);
       if (isNoiseText(txt)) continue;
-      if (!isFacebookProfileUrl(url)) continue;
+      const isAbsProfile = isFacebookProfileUrl(url);
+      const isRelProfile = isRelativeProfileLink(a);
+      if (!isAbsProfile && !isRelProfile) continue;
       return { name: txt.slice(0, 250), url: url.slice(0, 500) };
     }
 
@@ -1419,7 +1528,8 @@ window.__gameaCapturePostData = async function () {
     for (const a of root.querySelectorAll('a[href]')) {
       const txt = cleanText(a.innerText || a.textContent || '');
       if (isNoiseText(txt)) continue;
-      if (isFacebookProfileUrl(a.href || '')) return true;
+      const href = a.href || '';
+      if (isFacebookProfileUrl(href) || isRelativeProfileLink(a)) return true;
     }
     return false;
   }
@@ -1497,9 +1607,14 @@ window.__gameaCapturePostData = async function () {
       if (txt === author.name) continue;
       if (isNoiseCommentText(txt)) continue;
       const link = el.closest('a[href]');
-      if (link && isFacebookProfileUrl(link.href || '')) {
-        const linkTxt = cleanText(link.innerText || link.textContent || '');
-        if (linkTxt === txt) continue;
+      if (link) {
+        const linkHref = link.href || '';
+        const isAbsProfile = isFacebookProfileUrl(linkHref);
+        const isRelProfile = isRelativeProfileLink(link);
+        if (!isAbsProfile && !isRelProfile) {
+          const linkTxt = cleanText(link.innerText || link.textContent || '');
+          if (linkTxt === txt) continue;
+        }
       }
       parts.push(txt);
     }

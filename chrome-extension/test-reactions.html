@@ -235,6 +235,73 @@
             </div>
         </div>
 
+        <!-- Test 6: URLs relativas de perfil (como usa Facebook en diálogos) -->
+        <div class="test-section">
+            <h3>Test 6: URLs relativas de perfil en diálogos</h3>
+            <div class="stats">
+                <strong>Escenario:</strong> Facebook usa URLs relativas como /profile.php?mid= en diálogos de reacciones
+            </div>
+
+            <div role="dialog" aria-label="Ver quién reaccionó" style="width: 100%;">
+                <!-- Perfil con URL relativa /profile.php?mid= -->
+                <div role="listitem" style="display: flex; gap: 10px; align-items: center; padding: 8px 15px;">
+                    <a href="/profile.php?mid=12345678901234567" class="name">Pérez Juan</a>
+                    <span class="reaction-badge" style="background: #f0f2f5; color: #65676b; font-size: 12px; padding: 2px 8px; border-radius: 12px;">Me gusta</span>
+                </div>
+
+                <!-- Perfil con URL relativa /profile?uid= -->
+                <div role="listitem" style="display: flex; gap: 10px; align-items: center; padding: 8px 15px;">
+                    <a href="/profile?uid=987654321" class="name">María González</a>
+                    <span class="reaction-badge" style="background: #f0f2f5; color: #65676b; font-size: 12px; padding: 2px 8px; border-radius: 12px;">Me asombra</span>
+                </div>
+
+                <!-- Perfil con URL relativa /user?id= -->
+                <div role="listitem" style="display: flex; gap: 10px; align-items: center; padding: 8px 15px;">
+                    <a href="/user?id=111222333" class="name">Carlos López</a>
+                    <span class="reaction-badge" style="background: #f0f2f5; color: #65676b; font-size: 12px; padding: 2px 8px; border-radius: 12px;">Me encanta</span>
+                </div>
+
+                <!-- Perfil con URL absoluta (también válido) -->
+                <div role="listitem" style="display: flex; gap: 10px; align-items: center; padding: 8px 15px;">
+                    <a href="https://www.facebook.com/luis.rodriguez.456" class="name">Luis Rodríguez</a>
+                    <span class="reaction-badge" style="background: #f0f2f5; color: #65676b; font-size: 12px; padding: 2px 8px; border-radius: 12px;">Me enoja</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Test 7: Escenario del problema - "Reacciones de funcionarios 0" con reacciones reales -->
+        <div class="test-section">
+            <h3>Test 7: Diálogo con header "0" pero reacciones reales</h3>
+            <div class="stats">
+                <strong>Escenario:</strong> El header dice "Reacciones de funcionarios 0" pero existen reacciones visibles
+            </div>
+
+            <div role="dialog" aria-label="Ver quién reaccionó" style="width: 100%;">
+                <!-- Header que causa la confusión -->
+                <div role="heading" style="background: #f0f2f5; padding: 10px 15px; font-weight: 500;">
+                    Reacciones de funcionarios 0
+                </div>
+
+                <!-- Perfil con URL relativa /profile.php?mid= -->
+                <div role="listitem" style="display: flex; gap: 10px; align-items: center; padding: 8px 15px;">
+                    <a href="/profile.php?mid=12345678901234567" class="name">Pérez Juan</a>
+                    <span class="reaction-badge" style="background: #f0f2f5; color: #65676b; font-size: 12px; padding: 2px 8px; border-radius: 12px;">Me gusta</span>
+                </div>
+
+                <!-- Perfil con URL relativa /profile?uid= -->
+                <div role="listitem" style="display: flex; gap: 10px; align-items: center; padding: 8px 15px;">
+                    <a href="/profile?uid=987654321" class="name">María González</a>
+                    <span class="reaction-badge" style="background: #f0f2f5; color: #65676b; font-size: 12px; padding: 2px 8px; border-radius: 12px;">Me asombra</span>
+                </div>
+
+                <!-- Perfil con texto que incluye reacción -->
+                <div role="listitem" style="display: flex; gap: 10px; align-items: center; padding: 8px 15px;">
+                    <span style="font-weight: 500;">Carlos López - Me encanta</span>
+                    <span class="reaction-badge" style="background: #f0f2f5; color: #65676b; font-size: 12px; padding: 2px 8px; border-radius: 12px;">Me encanta</span>
+                </div>
+            </div>
+        </div>
+
         <div style="margin-top: 30px; padding: 15px; background: #e8f5e9; border-radius: 8px; text-align: center;">
             <strong>✅ Verificación completada</strong><br>
             <small>Usa la consola del navegador para inspeccionar los elementos generados</small>
@@ -245,6 +312,55 @@
         // Script de prueba ejecutado al cargar
         console.log('=== Test de Extracción de Reacciones ===');
 
+        // Helper functions
+        function cleanText(t) {
+            return String(t || '')
+                .replace(/\u00a0/g, ' ')
+                .replace(/^[·•\s]+/, '')
+                .replace(/\s+/g, ' ')
+                .trim();
+        }
+
+        // Test isRelativeProfileLink
+        function isRelativeProfileLink(el) {
+            if (!el) return false;
+            const href = (el.tagName === 'A' ? el.getAttribute('href') || el.href : el.getAttribute('href')) || '';
+            // Patrones de URLs de perfil relativas y absolutas
+            if (/^\/(?:profile\.php\?mid=|profile\.php\?id=|profile\?mid=|profile\?id=|user\?id=|user\/\d+)/i.test(href)) return true;
+            // Para URLs absolutas
+            if (el.tagName === 'A' && href.startsWith('https://www.facebook.com/')) {
+                try {
+                    const urlObj = new URL(href);
+                    const pathAndQuery = urlObj.pathname + '?' + urlObj.search;
+                    if (/^\/(?:profile\.php\?mid=|profile\.php\?id=|profile\?mid=|profile\?id=|user\?id=|user\/\d+)/.test(pathAndQuery)) return true;
+                } catch (_) {}
+            }
+            return false;
+        }
+
+        // Test cleanPersonName
+        function cleanPersonName(raw) {
+            let s = cleanText(raw);
+            if (!s) return '';
+            s = s.replace(/\s*[·•|]\s*(seguir|siguiendo|agregar.*|añadir.*|amigo.*|amiga.*|top fan|fan destacado|autor|author|administrador|admin|te sigue|follow back|ver perfil|ver publicaci[oó]n|solicitud enviada|pendiente)\s*$/i, '');
+            s = s.replace(/\s+(seguir|siguiendo|agregar amigo|añadir amigo|agregar a amigos|top fan|fan destacado|autor|author|administrador|admin|te sigue|follow back|ver perfil|ver publicaci[oó]n|solicitud enviada|pendiente)\s*$/i, '');
+            s = s.replace(/\s*\((?:autor|author|admin|administrador|top fan|fan destacado)\)\s*$/i, '');
+            s = s.replace(/\s*[-•]\s*(?:me\s+)?(?:gusta|encanta|importa|divierte|asombra|entristiece|entristece|enoja|amo|amor|like|love|care|haha|wow|sad|angry)\s*$/i, '');
+            s = s.replace(/\s*\(\s*(?:me\s+)?(?:gusta|encanta|importa|divierte|asombra|entristiece|entristece|enoja|amo|amor|like|love|care|haha|wow|sad|angry)\s*\)\s*$/i, '');
+            s = s.replace(/^([A-Z][a-záéíóúñ]+(?:\s+[A-Z][a-záéíóúñ]+)*)\s*[-•]\s*(?:me\s+)?(?:gusta|encanta|importa|divierte|asombra|entristiece|entristece|enoja|amo|amor|like|love|care|haha|wow|sad|angry)\b.*$/i, '$1');
+            return cleanText(s);
+        }
+
+        // Test isReactionHeadingText
+        function isReactionHeadingText(txt) {
+            const s = cleanText(txt);
+            if (!s) return false;
+            if (/^(todas las reacciones|reacciones|reactions|all reactions|personas que reaccionaron|people who reacted)(\s*\(?\d[\d.,\s]*(?:mil|millones?|k|m|b)?\)?)?$/i.test(s)) {
+                return true;
+            }
+            return /^\d[\d.,\s]*(?:mil|millones?|k|m|b)?\s+(reacciones|reactions)$/i.test(s);
+        }
+
         // Verificar que los selectores funcionan
         const dialogs = document.querySelectorAll('[role="dialog"]');
         console.log('Diálogos encontrados:', dialogs.length);
@@ -252,9 +368,21 @@
         const rows = document.querySelectorAll('[role="listitem"]');
         console.log('Filas de reacción encontradas:', rows.length);
 
-        // Verificar enlaces de perfil
-        const profileLinks = document.querySelectorAll('a[href*="facebook.com"]');
-        console.log('Enlaces de perfil:', profileLinks.length);
+        // Verificar enlaces de perfil (absolutos y relativos)
+        const allLinks = document.querySelectorAll('a[href]');
+        console.log('Todos los enlaces:', allLinks.length);
+
+        const relativeLinks = Array.from(allLinks).filter(a => {
+            const href = a.getAttribute('href') || '';
+            return href.startsWith('/') || href.startsWith('/profile') || href.startsWith('/user');
+        });
+        console.log('Enlaces relativos de perfil:', relativeLinks.length);
+
+        const absoluteLinks = Array.from(allLinks).filter(a => {
+            const href = a.href || '';
+            return href.startsWith('https://www.facebook.com/');
+        });
+        console.log('Enlaces absolutos:', absoluteLinks.length);
 
         // Verificar texto de reacciones
         const reactionHeaders = document.querySelectorAll('[aria-label*="reacción"], [aria-label*="react"]');
@@ -273,7 +401,8 @@
             'Quién reaccionó',
             '1.234 reacciones',
             'A 456 personas les gusta esto',
-            '5k reacciones'
+            '5k reacciones',
+            'Reacciones de funcionarios 0'
         ];
 
         testTexts.forEach(text => {
@@ -281,7 +410,77 @@
             console.log(`  - Count word: ${patterns.reactionCountWord.test(text)}`);
             console.log(`  - Strong summary: ${patterns.strongSummary.test(text)}`);
             console.log(`  - Summary label: ${patterns.reactionSummaryLabel.test(text)}`);
+            console.log(`  - isReactionHeadingText: ${isReactionHeadingText(text)}`);
         });
+
+        // Test de limpieza de nombres
+        console.log('\n=== Test cleanPersonName ===');
+        const nameTests = [
+            'Pérez Juan',
+            'Pérez Juan - Me gusta',
+            'María González - Me asombra',
+            'Carlos López - Me encanta',
+            'Ana Martínez - Me enoja'
+        ];
+
+        nameTests.forEach(text => {
+            console.log(`"${text}" → "${cleanPersonName(text)}"`);
+        });
+
+        // Test de URLs relativas
+        console.log('\n=== Test isRelativeProfileLink ===');
+        const relativeTests = [
+            { href: '/profile.php?mid=12345', desc: 'URL relativa con mid' },
+            { href: '/profile.php?id=12345', desc: 'URL relativa con id' },
+            { href: '/profile?mid=abc123', desc: 'URL perfil corta con mid' },
+            { href: '/profile?id=user123', desc: 'URL perfil corta con id' },
+            { href: '/user?id=456', desc: 'URL user con id' },
+            { href: '/user/789', desc: 'URL user con número' }
+        ];
+
+        relativeTests.forEach(tc => {
+            const mockEl = {
+                tagName: 'A',
+                getAttribute: (attr) => attr === 'href' ? tc.href : null,
+                href: tc.href
+            };
+            console.log(`  ${isRelativeProfileLink(mockEl) ? '✅' : '❌'} ${tc.desc}: ${tc.href}`);
+        });
+
+        // Test crítico: isReactionHeadingText debe excluir headers con "0"
+        console.log('\n=== Test isReactionHeadingText (CRÍTICO) ===');
+        const headingTests = [
+            { text: 'Reacciones', desc: 'heading normal', expected: true },
+            { text: 'Reacciones (123)', desc: 'heading con contador', expected: true },
+            { text: 'Reacciones de funcionarios 0', desc: 'FILTRO con cero - NO debe ser heading', expected: false },
+            { text: 'Reacciones de amigos 0', desc: 'FILTRO con cero - NO debe ser heading', expected: false },
+            { text: '0 reacciones', desc: 'cero explícito - NO debe ser heading', expected: false },
+        ];
+
+        headingTests.forEach(tc => {
+            const result = isReactionHeadingText(tc.text);
+            const mark = result === tc.expected ? '✅' : '❌';
+            console.log(`  ${mark} "${tc.text}" - ${tc.desc}: ${result} (esperado: ${tc.expected})`);
+        });
+
+        console.log('\n=== Test isReactionHeadingLike ===');
+        const headingLikeTests = [
+            { text: 'Ver quién reaccionó', desc: 'acción normal', expected: true },
+            { text: 'Reacciones de funcionarios 0', desc: 'FILTRO con cero - NO debe ser heading', expected: false },
+        ];
+
+        headingLikeTests.forEach(tc => {
+            const result = isReactionHeadingLike(tc.text);
+            const mark = result === tc.expected ? '✅' : '❌';
+            console.log(`  ${mark} "${tc.text}" - ${tc.desc}: ${result} (esperado: ${tc.expected})`);
+        });
+
+        console.log('\n=== Resumen ===');
+        console.log('Verifica que:');
+        console.log('1. Los enlaces relativos se detecten correctamente');
+        console.log('2. Los nombres se limpian independientemente de la reacción');
+        console.log('3. El header "Reacciones de funcionarios 0" no invalida las filas siguientes');
+        console.log('4. Los headers con "0" reacciones son reconocidos como FILTROS, no como headings reales');
     </script>
 </body>
 </html>
