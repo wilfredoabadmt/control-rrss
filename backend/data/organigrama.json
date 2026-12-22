@@ -1,133 +1,120 @@
 {
   "metadata": {
-    "source": "backend/modules/analytics/service.py",
-    "version": "2026.1",
-    "last_updated": "2026-12-20",
-    "description": "Canonical organizational hierarchy for GAMEA (Gobierno Autónomo Municipal de El Alto)"
+    "source": "extras/Organigrama.pdf (Organigrama 2026, aprobado con D.M. N° 200)",
+    "version": "2026.2",
+    "last_updated": "2026-12-22",
+    "description": "Estructura orgánica oficial del GAMEA: fuente única del sistema. Las unidades que dependen directamente de una secretaría o del Despacho figuran bajo una entrada con el mismo nombre de esa secretaría. frontend/src/data/organigrama.ts debe reflejar este archivo (lo verifica backend/tests/test_organigrama.py)."
   },
   "hierarchy": [
     {
       "secretaria": "Despacho Alcalde",
       "direcciones": {
-        "Dirección de Comunicación": [
-          "Unidad de Prensa",
-          "Unidad de Imagen Corporativa",
-          "Unidad de Comunicación Digital",
-          "Prensa",
-          "Post Producción",
-          "Dirección Central de Comunicación"
-        ],
-        "Dirección General de Asesoría Legal": [
+        "Despacho Alcalde": [
           "Unidad de Transparencia y Lucha Contra la Corrupción",
-          "Unidad de Normas Municipales y Asuntos Administrativos",
-          "Unidad de Asuntos Jurisdiccionales",
-          "Unidad de Defensa y Regularización de Bienes de Dominio Municipal"
-        ],
-        "Dirección de Planificación": [
-          "Unidad de Planificación Estratégica",
-          "Unidad de Programación de Operaciones",
-          "Unidad de Inversión Pública y Seguimiento",
-          "Unidad de Ordenamiento Territorial"
-        ],
-        "Despacho Central del Alcalde": [
-          "Unidad de Relaciones Públicas y Protocolo",
           "Unidad Sumariante",
           "Unidad de Auditoria Interna",
-          "Despacho Central del Alcalde"
-        ]
+          "Unidad de Relaciones Públicas y Protocolo",
+          "Unidad de Gestión Social"
+        ],
+        "Dirección General de Asesoría Legal": [
+          "Unidad de Asuntos Jurisdiccionales",
+          "Unidad de Normas Municipales y Asuntos Administrativos",
+          "Unidad de Defensa y Regularización de Bienes de Dominio Municipal",
+          "Unidad de Límites"
+        ],
+        "Dirección de Planificación": [
+          "Unidad de Programación de Operaciones",
+          "Unidad de Inversión Pública y Seguimiento",
+          "Unidad de Desarrollo Organizacional",
+          "Unidad de Planificación Estratégica",
+          "Unidad de Ordenamiento Territorial"
+        ],
+        "Dirección de Comunicación": [
+          "Unidad de Imagen Corporativa",
+          "Unidad de Prensa",
+          "Unidad de Comunicación Digital"
+        ],
+        "Dirección de Relaciones Internacionales": []
       }
     },
     {
       "secretaria": "Secretaría Municipal de Gestión Institucional",
       "direcciones": {
         "Dirección de Atención Ciudadana": [
-          "Unidad de Coordinación con Sub Alcaldías",
           "Unidad de Archivo Central",
+          "Unidad de Coordinación con Sub Alcaldías",
           "Unidad de Prevención de Conflictos",
           "Unidad de Sistema Único de Trámites"
         ],
-        "Secretaría Central de Gestión Institucional": [
-          "Unidad del Observatorio Municipal",
-          "Unidad de Gestión Social",
-          "Secretaría Central de Gestión Institucional"
-        ]
-      }
-    },
-    {
-      "secretaria": "Secretaría Municipal de Movilidad Urbana",
-      "direcciones": {
-        "Dirección de Regulación de la Movilidad Urbana": [
-          "Unidad de Regulación del Transporte",
-          "Unidad de Señalización y Semaforización"
+        "Dirección de Alumbrado Público": [
+          "Unidad Operativa de Alumbrado Público",
+          "Unidad de Programas y Proyectos de Alumbrado Público"
         ],
-        "Dirección Municipal de Transporte Público – Bus Municipal": [
-          "Unidad de Mantenimiento",
-          "Unidad de Operaciones",
-          "Unidad de Administración y Recaudo"
-        ],
-        "Secretaría Central de Movilidad Urbana": [
-          "Unidad de Planificación de la Movilidad Urbana Sostenible",
-          "Unidad Guardia Municipal de Transporte",
-          "Secretaría Central de Movilidad Urbana"
-        ]
+        "Terminal Metropolitana El Alto": []
       }
     },
     {
       "secretaria": "Secretaría Municipal de Administración y Finanzas",
       "direcciones": {
-        "Dirección de Contrataciones": [
-          "Unidad de Adquisiciones y Contrataciones Menores",
-          "Unidad Jurídica de Contrataciones",
-          "Unidad de Licitaciones"
-        ],
-        "Dirección Administrativa": [
-          "Unidad de Activos Fijos",
-          "Unidad de Servicios Generales y Mantenimiento",
-          "Unidad de Almacenes",
-          "Unidad de Administración de Sistemas de Información"
-        ],
-        "Dirección de Talento Humano": [
-          "Unidad de Registro",
-          "Unidad de Asesoría Legal DTH",
-          "Unidad de Planillas y Control",
-          "Unidad de Selección y Contratación",
-          "Unidad de Capacitación y Evaluación",
-          "Unidad de Desarrollo Organizacional"
-        ],
         "Dirección del Tesoro Municipal": [
           "Unidad de Tesorería",
           "Unidad de Presupuesto",
           "Unidad de Contabilidad",
           "Unidad de Crédito Público y Gestión de Financiamiento"
         ],
+        "Dirección de Talento Humano": [
+          "Unidad de Registro",
+          "Unidad de Asesoría Legal DTH",
+          "Unidad de Planillas y Control",
+          "Unidad de Selección y Contratación",
+          "Unidad de Capacitación y Evaluación"
+        ],
         "Dirección de Administración Tributaria Municipal": [
           "Unidad de Ingresos y Control Tributario",
           "Unidad de Asesoría Jurídica y Cobranza Coactiva",
           "Unidad de Fiscalización y Recaudaciones"
+        ],
+        "Dirección de Contrataciones": [
+          "Unidad de Adquisiciones y Contrataciones Menores",
+          "Unidad de Licitaciones",
+          "Unidad Jurídica de Contrataciones"
+        ],
+        "Dirección Administrativa": [
+          "Unidad de Activos Fijos",
+          "Unidad de Servicios Generales y Mantenimiento",
+          "Unidad de Almacenes",
+          "Unidad de Administración de Sistemas de Información"
+        ]
+      }
+    },
+    {
+      "secretaria": "Secretaría Municipal de Movilidad Urbana",
+      "direcciones": {
+        "Secretaría Municipal de Movilidad Urbana": [
+          "Unidad de Planificación de la Movilidad Urbana Sostenible"
+        ],
+        "Dirección de Regulación de la Movilidad Urbana": [
+          "Unidad de Señalización y Semaforización",
+          "Unidad de Regulación del Transporte",
+          "Unidad Guardia Municipal de Transporte"
         ]
       }
     },
     {
       "secretaria": "Secretaría Municipal de Educación y Cultura",
       "direcciones": {
-        "Dirección de Deportes": [
-          "Unidad de Infraestructura",
-          "Unidad de Fortalecimiento Deportivo"
-        ],
-        "Dirección de Cultura Escuela Municipal de Artes": [
+        "Dirección de Cultura": [
           "Unidad de Fomento a Iniciativas Artísticas y Culturales",
+          "Escuela Municipal de Artes",
           "Unidad de Administración de Espacios Culturales"
         ],
         "Dirección de Atención Servicios de Educación": [
-          "Unidad de Programas Educativos"
+          "Unidad de Programas Educativos",
+          "Unidad de la Juventud"
         ],
         "Dirección de Adm. y Mejora de la Infraestructura y Equipamiento Educativo": [
           "Unidad de Mejora de la Infraestructura y Equipamiento Educativo",
           "Unidad de Regularización Bienes Inmuebles Sector de Educación"
-        ],
-        "Secretaría Central de Educación y Cultura": [
-          "Unidad de Turismo",
-          "Secretaría Central de Educación y Cultura"
         ]
       }
     },
@@ -135,41 +122,61 @@
       "secretaria": "Secretaría Municipal de Desarrollo Humano y Social Integral",
       "direcciones": {
         "Dirección de Niñez Género y Atención Social": [
-          "Unidad de la Mujer",
           "Unidad de la Infancia Niñez y Adolescencia",
-          "Unidad de Atención Integral a la Familia"
+          "Unidad de la Mujer",
+          "Unidad de Atención Integral a la Familia",
+          "Unidad de Poblaciones Diversas"
         ],
         "Dirección de Desarrollo Integral": [
           "Unidad de Adultos Mayores",
-          "Unidad de la Juventud",
           "Unidad de Atención a Personas con Discapacidad"
         ],
-        "Dirección de Seguridad Pública Programas de Seguridad Ciudadana y Soluciones Tecnológicas": [
-          "Intendencia Guardia y Banda Municipal",
+        "Dirección de Deportes": [
+          "Unidad de Infraestructura",
+          "Unidad de Fortalecimiento Deportivo"
+        ]
+      }
+    },
+    {
+      "secretaria": "Secretaría Municipal de Seguridad Ciudadana",
+      "direcciones": {
+        "Dirección de Seguridad Pública, Programas de Seguridad Ciudadana y Soluciones Tecnológicas": [
+          "Intendencia, Guardia y Banda Municipal",
+          "Unidad del Observatorio Municipal",
           "Unidad de Programas de Seguridad Ciudadana y Soluciones Tecnológicas"
         ],
-        "Secretaría Central de Desarrollo Humano": [
-          "Unidad de Poblaciones Diversas",
-          "Secretaría Central de Desarrollo Humano"
+        "Dirección de Ferias y Mercados": [
+          "Unidad de Ferias",
+          "Unidad de Mercados"
         ]
       }
     },
     {
       "secretaria": "Secretaría Municipal de Salud",
       "direcciones": {
+        "Secretaría Municipal de Salud": [
+          "Unidad de Planificación Municipal en Salud",
+          "Unidad Técnica de Administración del S.U.S."
+        ],
         "Dirección de Gestión en Salud": [
+          "Unidad de Programas y Proyectos",
           "Unidad de Promoción y Prevención",
           "Unidad de Epidemiología"
         ],
-        "Dirección de Gestión Servicios de Salud Nivel Desconcentrado": [
-          "Unidad de Programas y Proyectos"
-        ],
         "Dirección de Establecimientos de Salud de Primer Nivel": [
-          "Unidad de Planificación Municipal en Salud"
+          "Red de Salud Municipal Corea",
+          "Red de Salud Municipal Los Andes",
+          "Red de Salud Municipal Holandés",
+          "Red de Salud Municipal Lotes y Servicios",
+          "Red de Salud Municipal Senkata"
         ],
-        "Secretaría Central de Salud": [
-          "Unidad Técnica de Administración del S.U.S.",
-          "Secretaría Central de Salud"
+        "Dirección de Gestión Servicios de Salud Nivel Desconcentrado": [
+          "Hospital Municipal Modelo Corea",
+          "Hospital Municipal Boliviano Holandés",
+          "Hospital Municipal Los Andes",
+          "Hospital Municipal Modelo Boliviano Japonés",
+          "Hospital Municipal Qullañ Uta",
+          "Laboratorio Industrial de Oxígeno Medicinal GAMEA"
         ]
       }
     },
@@ -180,57 +187,61 @@
           "Unidad de Proyectos Municipales",
           "Unidad de Proyectos Estratégicos"
         ],
-        "Dirección de Supervisión de Obras": [
-          "Unidad de Supervisión de Obras Municipales",
-          "Unidad de Supervisión de Obras Estratégicas",
-          "Unidad de Cierre de Proyectos"
-        ],
         "Dirección de Fiscalización de Obras": [
           "Unidad de Fiscalización de Proyectos Estratégicos",
           "Unidad de Fiscalización de Proyectos Municipales"
         ],
+        "Dirección de Supervisión de Obras": [
+          "Unidad de Supervisión de Obras Estratégicas",
+          "Unidad de Supervisión de Obras Municipales",
+          "Unidad de Cierre de Proyectos"
+        ],
         "Dirección de Obras Municipales": [
-          "Unidad de Infraestructura Vial",
           "Unidad de Infraestructura Municipal",
+          "Unidad de Infraestructura Vial",
           "Unidad de Pavimentos",
           "Unidad de Mantenimiento y Bacheo",
           "Unidad de Administración de Maquinarias"
         ],
-        "Dirección de Alumbrado Público": [
-          "Unidad de Programas y Proyectos de Alumbrado Público",
-          "Unidad Operativa de Alumbrado Público"
+        "Dirección de Administración Territorial y Catastro": [
+          "Unidad de Catastro Municipal y Cartografía",
+          "Unidad de Administración Territorial",
+          "Unidad de Vialidad",
+          "Unidad Jurídica de Administración Territorial"
         ]
       }
     },
     {
-      "secretaria": "Secretaría Municipal de Agua Saneamiento Gestión Ambiental y Riesgos",
+      "secretaria": "Secretaría Municipal de Agua Saneamiento, Gestión Ambiental y Riesgos",
       "direcciones": {
+        "Dirección de Saneamiento Básico, Recursos Hídricos y Control Ambiental": [
+          "Unidad de Recursos Hídricos y Drenaje Pluvial",
+          "Unidad de Saneamiento Básico",
+          "Unidad de Control y Monitoreo Ambiental",
+          "Unidad de Prevención y Calidad Ambiental"
+        ],
         "Dirección de Gestión Integral de Residuos": [
           "Unidad de Gestión de Residuos",
           "Unidad de Seguimiento y Control"
-        ],
-        "Dirección de Saneamiento Básico Recursos Hídricos y Control Ambiental": [
-          "Unidad de Saneamiento Básico",
-          "Unidad de Recursos Hídricos y Drenaje Pluvial",
-          "Unidad de Control y Monitoreo Ambiental"
         ],
         "Dirección de Gestión de Riesgos": [
           "Unidad de Prevención de Riesgos",
           "Centro de Operaciones de Emergencia"
         ],
         "Dirección de Forestación y Áreas Protegidas": [
-          "Unidad de Áreas Verdes Protegidas y Bofedales",
+          "Unidad de Áreas Verdes, Protegidas y Bofedales",
           "Unidad de Forestación"
-        ],
-        "Secretaría Central de Agua y Gestión Ambiental": [
-          "Unidad de Prevención y Calidad Ambiental",
-          "Secretaría Central de Agua y Gestión Ambiental"
         ]
       }
     },
     {
       "secretaria": "Secretaría Municipal de Desarrollo Económico",
       "direcciones": {
+        "Dirección de Desarrollo Productivo de Pequeñas y Medianas Empresas": [
+          "Unidad de Competitividad y Productividad",
+          "Unidad de Innovación y Emprendimiento",
+          "Unidad de Turismo"
+        ],
         "Dirección de Desarrollo Productivo Artesanal": [
           "Unidad de Promoción Artesanal",
           "Unidad de Desarrollo Productivo Artesanal"
@@ -239,24 +250,14 @@
           "Unidad de Fortalecimiento Agropecuario",
           "Unidad de Gestión de Proyectos Agropecuarios"
         ],
-        "Dirección de Desarrollo Productivo de Pequeñas y Medianas Empresas": [
-          "Unidad de Competitividad y Productividad",
-          "Unidad de Innovación y Emprendimiento"
-        ],
         "Dirección de Servicios Municipales e Iniciativas Económicas": [
           "Unidad de Administración de Servicios Municipales",
           "Unidad de Iniciativas Económicas"
         ],
-        "Dirección de Ferias y Mercados": [
-          "Unidad de Ferias",
-          "Unidad de Mercados"
-        ],
-        "Dirección de Administración Territorial y Catastro": [
-          "Unidad de Catastro Municipal y Cartografía",
-          "Unidad de Vialidad",
-          "Unidad de Administración Territorial",
-          "Unidad Jurídica de Administración Territorial",
-          "Unidad de Límites"
+        "Dirección Municipal de Transporte Público – Bus Municipal": [
+          "Unidad de Operaciones",
+          "Unidad de Mantenimiento",
+          "Unidad de Administración y Recaudo"
         ]
       }
     },
@@ -303,31 +304,25 @@
           "Asesoría Jurídica",
           "Unidad de Finanzas y Administración",
           "Unidad de Infraestructura Pública",
-          "Unidad de Desarrollo Humano",
-          "Hospital Municipal Modelo Corea",
-          "Terminal Metropolitana El Alto"
+          "Unidad de Desarrollo Humano"
         ],
         "Subalcaldía Distrito Municipal 8": [
           "Asesoría Jurídica",
           "Unidad de Finanzas y Administración",
           "Unidad de Infraestructura Pública",
-          "Unidad de Desarrollo Humano",
-          "Hospital Municipal Boliviano Holandés"
+          "Unidad de Desarrollo Humano"
         ],
         "Subalcaldía Distrito Municipal 9": [
           "Asesoría Jurídica",
           "Unidad de Finanzas y Administración",
           "Unidad de Infraestructura Pública",
-          "Unidad de Desarrollo Humano",
-          "Hospital Municipal Modelo Boliviano Japonés",
-          "Hospital Municipal Qullañ Uta"
+          "Unidad de Desarrollo Humano"
         ],
         "Subalcaldía Distrito Municipal 10": [
           "Asesoría Jurídica",
           "Unidad de Finanzas y Administración",
           "Unidad de Infraestructura Pública",
-          "Unidad de Desarrollo Humano",
-          "Laboratorio Industrial de Oxígeno Medicinal GAMEA"
+          "Unidad de Desarrollo Humano"
         ],
         "Subalcaldía Distrito Municipal 11": [
           "Asesoría Jurídica",

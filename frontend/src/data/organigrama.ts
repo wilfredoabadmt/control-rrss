@@ -5,7 +5,9 @@
  * Nivel 2: Dirección Institucional
  * Nivel 3: Unidades Organizacionales
  *
- * Fuente: extras/Organigrama.pdf y estructura administrativa municipal de El Alto.
+ * Fuente: extras/Organigrama.pdf (aprobado con D.M. N° 200). Copia de backend/data/organigrama.json:
+ * ambos deben coincidir (lo verifica backend/tests/test_organigrama.py).
+ * Las unidades que dependen directamente de una secretaría figuran bajo una entrada con su mismo nombre.
  */
 
 export interface DireccionOrganica {
@@ -23,42 +25,45 @@ export const ESTRUCTURA_ORGANICA_GAMEA: SecretariaOrganica[] = [
     nombre: 'Despacho Alcalde',
     direcciones: [
       {
-        nombre: 'Dirección de Comunicación',
+        nombre: 'Despacho Alcalde',
         unidades: [
-          'Unidad de Prensa',
-          'Unidad de Imagen Corporativa',
-          'Unidad de Comunicación Digital',
-          'Prensa',
-          'Post Producción',
-          'Dirección Central de Comunicación',
+          'Unidad de Transparencia y Lucha Contra la Corrupción',
+          'Unidad Sumariante',
+          'Unidad de Auditoria Interna',
+          'Unidad de Relaciones Públicas y Protocolo',
+          'Unidad de Gestión Social',
         ],
       },
       {
         nombre: 'Dirección General de Asesoría Legal',
         unidades: [
-          'Unidad de Transparencia y Lucha Contra la Corrupción',
-          'Unidad de Normas Municipales y Asuntos Administrativos',
           'Unidad de Asuntos Jurisdiccionales',
+          'Unidad de Normas Municipales y Asuntos Administrativos',
           'Unidad de Defensa y Regularización de Bienes de Dominio Municipal',
+          'Unidad de Límites',
         ],
       },
       {
         nombre: 'Dirección de Planificación',
         unidades: [
-          'Unidad de Planificación Estratégica',
           'Unidad de Programación de Operaciones',
           'Unidad de Inversión Pública y Seguimiento',
+          'Unidad de Desarrollo Organizacional',
+          'Unidad de Planificación Estratégica',
           'Unidad de Ordenamiento Territorial',
         ],
       },
       {
-        nombre: 'Despacho Central del Alcalde',
+        nombre: 'Dirección de Comunicación',
         unidades: [
-          'Unidad de Relaciones Públicas y Protocolo',
-          'Unidad Sumariante',
-          'Unidad de Auditoria Interna',
-          'Despacho Central del Alcalde',
+          'Unidad de Imagen Corporativa',
+          'Unidad de Prensa',
+          'Unidad de Comunicación Digital',
         ],
+      },
+      {
+        nombre: 'Dirección de Relaciones Internacionales',
+        unidades: [],
       },
     ],
   },
@@ -68,47 +73,22 @@ export const ESTRUCTURA_ORGANICA_GAMEA: SecretariaOrganica[] = [
       {
         nombre: 'Dirección de Atención Ciudadana',
         unidades: [
-          'Unidad de Coordinación con Sub Alcaldías',
           'Unidad de Archivo Central',
+          'Unidad de Coordinación con Sub Alcaldías',
           'Unidad de Prevención de Conflictos',
           'Unidad de Sistema Único de Trámites',
         ],
       },
       {
-        nombre: 'Secretaría Central de Gestión Institucional',
+        nombre: 'Dirección de Alumbrado Público',
         unidades: [
-          'Unidad del Observatorio Municipal',
-          'Unidad de Gestión Social',
-          'Secretaría Central de Gestión Institucional',
-        ],
-      },
-    ],
-  },
-  {
-    nombre: 'Secretaría Municipal de Movilidad Urbana',
-    direcciones: [
-      {
-        nombre: 'Dirección de Regulación de la Movilidad Urbana',
-        unidades: [
-          'Unidad de Regulación del Transporte',
-          'Unidad de Señalización y Semaforización',
+          'Unidad Operativa de Alumbrado Público',
+          'Unidad de Programas y Proyectos de Alumbrado Público',
         ],
       },
       {
-        nombre: 'Dirección Municipal de Transporte Público – Bus Municipal',
-        unidades: [
-          'Unidad de Mantenimiento',
-          'Unidad de Operaciones',
-          'Unidad de Administración y Recaudo',
-        ],
-      },
-      {
-        nombre: 'Secretaría Central de Movilidad Urbana',
-        unidades: [
-          'Unidad de Planificación de la Movilidad Urbana Sostenible',
-          'Unidad Guardia Municipal de Transporte',
-          'Secretaría Central de Movilidad Urbana',
-        ],
+        nombre: 'Terminal Metropolitana El Alto',
+        unidades: [],
       },
     ],
   },
@@ -116,11 +96,38 @@ export const ESTRUCTURA_ORGANICA_GAMEA: SecretariaOrganica[] = [
     nombre: 'Secretaría Municipal de Administración y Finanzas',
     direcciones: [
       {
+        nombre: 'Dirección del Tesoro Municipal',
+        unidades: [
+          'Unidad de Tesorería',
+          'Unidad de Presupuesto',
+          'Unidad de Contabilidad',
+          'Unidad de Crédito Público y Gestión de Financiamiento',
+        ],
+      },
+      {
+        nombre: 'Dirección de Talento Humano',
+        unidades: [
+          'Unidad de Registro',
+          'Unidad de Asesoría Legal DTH',
+          'Unidad de Planillas y Control',
+          'Unidad de Selección y Contratación',
+          'Unidad de Capacitación y Evaluación',
+        ],
+      },
+      {
+        nombre: 'Dirección de Administración Tributaria Municipal',
+        unidades: [
+          'Unidad de Ingresos y Control Tributario',
+          'Unidad de Asesoría Jurídica y Cobranza Coactiva',
+          'Unidad de Fiscalización y Recaudaciones',
+        ],
+      },
+      {
         nombre: 'Dirección de Contrataciones',
         unidades: [
           'Unidad de Adquisiciones y Contrataciones Menores',
-          'Unidad Jurídica de Contrataciones',
           'Unidad de Licitaciones',
+          'Unidad Jurídica de Contrataciones',
         ],
       },
       {
@@ -132,32 +139,23 @@ export const ESTRUCTURA_ORGANICA_GAMEA: SecretariaOrganica[] = [
           'Unidad de Administración de Sistemas de Información',
         ],
       },
+    ],
+  },
+  {
+    nombre: 'Secretaría Municipal de Movilidad Urbana',
+    direcciones: [
       {
-        nombre: 'Dirección de Talento Humano',
+        nombre: 'Secretaría Municipal de Movilidad Urbana',
         unidades: [
-          'Unidad de Registro',
-          'Unidad de Asesoría Legal DTH',
-          'Unidad de Planillas y Control',
-          'Unidad de Selección y Contratación',
-          'Unidad de Capacitación y Evaluación',
-          'Unidad de Desarrollo Organizacional',
+          'Unidad de Planificación de la Movilidad Urbana Sostenible',
         ],
       },
       {
-        nombre: 'Dirección del Tesoro Municipal',
+        nombre: 'Dirección de Regulación de la Movilidad Urbana',
         unidades: [
-          'Unidad de Tesorería',
-          'Unidad de Presupuesto',
-          'Unidad de Contabilidad',
-          'Unidad de Crédito Público y Gestión de Financiamiento',
-        ],
-      },
-      {
-        nombre: 'Dirección de Administración Tributaria Municipal',
-        unidades: [
-          'Unidad de Ingresos y Control Tributario',
-          'Unidad de Asesoría Jurídica y Cobranza Coactiva',
-          'Unidad de Fiscalización y Recaudaciones',
+          'Unidad de Señalización y Semaforización',
+          'Unidad de Regulación del Transporte',
+          'Unidad Guardia Municipal de Transporte',
         ],
       },
     ],
@@ -166,16 +164,10 @@ export const ESTRUCTURA_ORGANICA_GAMEA: SecretariaOrganica[] = [
     nombre: 'Secretaría Municipal de Educación y Cultura',
     direcciones: [
       {
-        nombre: 'Dirección de Deportes',
-        unidades: [
-          'Unidad de Infraestructura',
-          'Unidad de Fortalecimiento Deportivo',
-        ],
-      },
-      {
-        nombre: 'Dirección de Cultura Escuela Municipal de Artes',
+        nombre: 'Dirección de Cultura',
         unidades: [
           'Unidad de Fomento a Iniciativas Artísticas y Culturales',
+          'Escuela Municipal de Artes',
           'Unidad de Administración de Espacios Culturales',
         ],
       },
@@ -183,6 +175,7 @@ export const ESTRUCTURA_ORGANICA_GAMEA: SecretariaOrganica[] = [
         nombre: 'Dirección de Atención Servicios de Educación',
         unidades: [
           'Unidad de Programas Educativos',
+          'Unidad de la Juventud',
         ],
       },
       {
@@ -190,13 +183,6 @@ export const ESTRUCTURA_ORGANICA_GAMEA: SecretariaOrganica[] = [
         unidades: [
           'Unidad de Mejora de la Infraestructura y Equipamiento Educativo',
           'Unidad de Regularización Bienes Inmuebles Sector de Educación',
-        ],
-      },
-      {
-        nombre: 'Secretaría Central de Educación y Cultura',
-        unidades: [
-          'Unidad de Turismo',
-          'Secretaría Central de Educación y Cultura',
         ],
       },
     ],
@@ -207,31 +193,44 @@ export const ESTRUCTURA_ORGANICA_GAMEA: SecretariaOrganica[] = [
       {
         nombre: 'Dirección de Niñez Género y Atención Social',
         unidades: [
-          'Unidad de la Mujer',
           'Unidad de la Infancia Niñez y Adolescencia',
+          'Unidad de la Mujer',
           'Unidad de Atención Integral a la Familia',
+          'Unidad de Poblaciones Diversas',
         ],
       },
       {
         nombre: 'Dirección de Desarrollo Integral',
         unidades: [
           'Unidad de Adultos Mayores',
-          'Unidad de la Juventud',
           'Unidad de Atención a Personas con Discapacidad',
         ],
       },
       {
-        nombre: 'Dirección de Seguridad Pública Programas de Seguridad Ciudadana y Soluciones Tecnológicas',
+        nombre: 'Dirección de Deportes',
         unidades: [
-          'Intendencia Guardia y Banda Municipal',
+          'Unidad de Infraestructura',
+          'Unidad de Fortalecimiento Deportivo',
+        ],
+      },
+    ],
+  },
+  {
+    nombre: 'Secretaría Municipal de Seguridad Ciudadana',
+    direcciones: [
+      {
+        nombre: 'Dirección de Seguridad Pública, Programas de Seguridad Ciudadana y Soluciones Tecnológicas',
+        unidades: [
+          'Intendencia, Guardia y Banda Municipal',
+          'Unidad del Observatorio Municipal',
           'Unidad de Programas de Seguridad Ciudadana y Soluciones Tecnológicas',
         ],
       },
       {
-        nombre: 'Secretaría Central de Desarrollo Humano',
+        nombre: 'Dirección de Ferias y Mercados',
         unidades: [
-          'Unidad de Poblaciones Diversas',
-          'Secretaría Central de Desarrollo Humano',
+          'Unidad de Ferias',
+          'Unidad de Mercados',
         ],
       },
     ],
@@ -240,29 +239,39 @@ export const ESTRUCTURA_ORGANICA_GAMEA: SecretariaOrganica[] = [
     nombre: 'Secretaría Municipal de Salud',
     direcciones: [
       {
+        nombre: 'Secretaría Municipal de Salud',
+        unidades: [
+          'Unidad de Planificación Municipal en Salud',
+          'Unidad Técnica de Administración del S.U.S.',
+        ],
+      },
+      {
         nombre: 'Dirección de Gestión en Salud',
         unidades: [
+          'Unidad de Programas y Proyectos',
           'Unidad de Promoción y Prevención',
           'Unidad de Epidemiología',
         ],
       },
       {
-        nombre: 'Dirección de Gestión Servicios de Salud Nivel Desconcentrado',
-        unidades: [
-          'Unidad de Programas y Proyectos',
-        ],
-      },
-      {
         nombre: 'Dirección de Establecimientos de Salud de Primer Nivel',
         unidades: [
-          'Unidad de Planificación Municipal en Salud',
+          'Red de Salud Municipal Corea',
+          'Red de Salud Municipal Los Andes',
+          'Red de Salud Municipal Holandés',
+          'Red de Salud Municipal Lotes y Servicios',
+          'Red de Salud Municipal Senkata',
         ],
       },
       {
-        nombre: 'Secretaría Central de Salud',
+        nombre: 'Dirección de Gestión Servicios de Salud Nivel Desconcentrado',
         unidades: [
-          'Unidad Técnica de Administración del S.U.S.',
-          'Secretaría Central de Salud',
+          'Hospital Municipal Modelo Corea',
+          'Hospital Municipal Boliviano Holandés',
+          'Hospital Municipal Los Andes',
+          'Hospital Municipal Modelo Boliviano Japonés',
+          'Hospital Municipal Qullañ Uta',
+          'Laboratorio Industrial de Oxígeno Medicinal GAMEA',
         ],
       },
     ],
@@ -278,14 +287,6 @@ export const ESTRUCTURA_ORGANICA_GAMEA: SecretariaOrganica[] = [
         ],
       },
       {
-        nombre: 'Dirección de Supervisión de Obras',
-        unidades: [
-          'Unidad de Supervisión de Obras Municipales',
-          'Unidad de Supervisión de Obras Estratégicas',
-          'Unidad de Cierre de Proyectos',
-        ],
-      },
-      {
         nombre: 'Dirección de Fiscalización de Obras',
         unidades: [
           'Unidad de Fiscalización de Proyectos Estratégicos',
@@ -293,40 +294,51 @@ export const ESTRUCTURA_ORGANICA_GAMEA: SecretariaOrganica[] = [
         ],
       },
       {
+        nombre: 'Dirección de Supervisión de Obras',
+        unidades: [
+          'Unidad de Supervisión de Obras Estratégicas',
+          'Unidad de Supervisión de Obras Municipales',
+          'Unidad de Cierre de Proyectos',
+        ],
+      },
+      {
         nombre: 'Dirección de Obras Municipales',
         unidades: [
-          'Unidad de Infraestructura Vial',
           'Unidad de Infraestructura Municipal',
+          'Unidad de Infraestructura Vial',
           'Unidad de Pavimentos',
           'Unidad de Mantenimiento y Bacheo',
           'Unidad de Administración de Maquinarias',
         ],
       },
       {
-        nombre: 'Dirección de Alumbrado Público',
+        nombre: 'Dirección de Administración Territorial y Catastro',
         unidades: [
-          'Unidad de Programas y Proyectos de Alumbrado Público',
-          'Unidad Operativa de Alumbrado Público',
+          'Unidad de Catastro Municipal y Cartografía',
+          'Unidad de Administración Territorial',
+          'Unidad de Vialidad',
+          'Unidad Jurídica de Administración Territorial',
         ],
       },
     ],
   },
   {
-    nombre: 'Secretaría Municipal de Agua Saneamiento Gestión Ambiental y Riesgos',
+    nombre: 'Secretaría Municipal de Agua Saneamiento, Gestión Ambiental y Riesgos',
     direcciones: [
+      {
+        nombre: 'Dirección de Saneamiento Básico, Recursos Hídricos y Control Ambiental',
+        unidades: [
+          'Unidad de Recursos Hídricos y Drenaje Pluvial',
+          'Unidad de Saneamiento Básico',
+          'Unidad de Control y Monitoreo Ambiental',
+          'Unidad de Prevención y Calidad Ambiental',
+        ],
+      },
       {
         nombre: 'Dirección de Gestión Integral de Residuos',
         unidades: [
           'Unidad de Gestión de Residuos',
           'Unidad de Seguimiento y Control',
-        ],
-      },
-      {
-        nombre: 'Dirección de Saneamiento Básico Recursos Hídricos y Control Ambiental',
-        unidades: [
-          'Unidad de Saneamiento Básico',
-          'Unidad de Recursos Hídricos y Drenaje Pluvial',
-          'Unidad de Control y Monitoreo Ambiental',
         ],
       },
       {
@@ -339,15 +351,8 @@ export const ESTRUCTURA_ORGANICA_GAMEA: SecretariaOrganica[] = [
       {
         nombre: 'Dirección de Forestación y Áreas Protegidas',
         unidades: [
-          'Unidad de Áreas Verdes Protegidas y Bofedales',
+          'Unidad de Áreas Verdes, Protegidas y Bofedales',
           'Unidad de Forestación',
-        ],
-      },
-      {
-        nombre: 'Secretaría Central de Agua y Gestión Ambiental',
-        unidades: [
-          'Unidad de Prevención y Calidad Ambiental',
-          'Secretaría Central de Agua y Gestión Ambiental',
         ],
       },
     ],
@@ -355,6 +360,14 @@ export const ESTRUCTURA_ORGANICA_GAMEA: SecretariaOrganica[] = [
   {
     nombre: 'Secretaría Municipal de Desarrollo Económico',
     direcciones: [
+      {
+        nombre: 'Dirección de Desarrollo Productivo de Pequeñas y Medianas Empresas',
+        unidades: [
+          'Unidad de Competitividad y Productividad',
+          'Unidad de Innovación y Emprendimiento',
+          'Unidad de Turismo',
+        ],
+      },
       {
         nombre: 'Dirección de Desarrollo Productivo Artesanal',
         unidades: [
@@ -370,13 +383,6 @@ export const ESTRUCTURA_ORGANICA_GAMEA: SecretariaOrganica[] = [
         ],
       },
       {
-        nombre: 'Dirección de Desarrollo Productivo de Pequeñas y Medianas Empresas',
-        unidades: [
-          'Unidad de Competitividad y Productividad',
-          'Unidad de Innovación y Emprendimiento',
-        ],
-      },
-      {
         nombre: 'Dirección de Servicios Municipales e Iniciativas Económicas',
         unidades: [
           'Unidad de Administración de Servicios Municipales',
@@ -384,20 +390,11 @@ export const ESTRUCTURA_ORGANICA_GAMEA: SecretariaOrganica[] = [
         ],
       },
       {
-        nombre: 'Dirección de Ferias y Mercados',
+        nombre: 'Dirección Municipal de Transporte Público – Bus Municipal',
         unidades: [
-          'Unidad de Ferias',
-          'Unidad de Mercados',
-        ],
-      },
-      {
-        nombre: 'Dirección de Administración Territorial y Catastro',
-        unidades: [
-          'Unidad de Catastro Municipal y Cartografía',
-          'Unidad de Vialidad',
-          'Unidad de Administración Territorial',
-          'Unidad Jurídica de Administración Territorial',
-          'Unidad de Límites',
+          'Unidad de Operaciones',
+          'Unidad de Mantenimiento',
+          'Unidad de Administración y Recaudo',
         ],
       },
     ],
@@ -466,8 +463,6 @@ export const ESTRUCTURA_ORGANICA_GAMEA: SecretariaOrganica[] = [
           'Unidad de Finanzas y Administración',
           'Unidad de Infraestructura Pública',
           'Unidad de Desarrollo Humano',
-          'Hospital Municipal Modelo Corea',
-          'Terminal Metropolitana El Alto',
         ],
       },
       {
@@ -477,7 +472,6 @@ export const ESTRUCTURA_ORGANICA_GAMEA: SecretariaOrganica[] = [
           'Unidad de Finanzas y Administración',
           'Unidad de Infraestructura Pública',
           'Unidad de Desarrollo Humano',
-          'Hospital Municipal Boliviano Holandés',
         ],
       },
       {
@@ -487,8 +481,6 @@ export const ESTRUCTURA_ORGANICA_GAMEA: SecretariaOrganica[] = [
           'Unidad de Finanzas y Administración',
           'Unidad de Infraestructura Pública',
           'Unidad de Desarrollo Humano',
-          'Hospital Municipal Modelo Boliviano Japonés',
-          'Hospital Municipal Qullañ Uta',
         ],
       },
       {
@@ -498,7 +490,6 @@ export const ESTRUCTURA_ORGANICA_GAMEA: SecretariaOrganica[] = [
           'Unidad de Finanzas y Administración',
           'Unidad de Infraestructura Pública',
           'Unidad de Desarrollo Humano',
-          'Laboratorio Industrial de Oxígeno Medicinal GAMEA',
         ],
       },
       {

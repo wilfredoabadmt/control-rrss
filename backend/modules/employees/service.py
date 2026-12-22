@@ -25,6 +25,13 @@ from modules.employees.schemas import (
 from modules.iam.models import User
 from modules.shared.enums import AuditAction, BindingStatus, EmployeeStatus, UserRole
 from modules.shared.exceptions import EntityNotFoundException, ValidationException
+from modules.shared.organigrama import (
+    is_official_unit,
+    is_unique_name,
+    name_key,
+    official_placement,
+    secretaria_of,
+)
 from modules.social_accounts.models import SocialAccount, SocialPlatform
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -111,7 +118,11 @@ class EmployeeService:
     @staticmethod
     async def get_org_units_tree(db: AsyncSession) -> list[OrganizationalUnitTreeNode]:
         """Construye el árbol jerárquico de unidades organizacionales."""
-        stmt = select(OrganizationalUnit).order_by(OrganizationalUnit.name)
+        stmt = (
+            select(OrganizationalUnit)
+            .where(OrganizationalUnit.status == "ACTIVE")
+            .order_by(OrganizationalUnit.name)
+        )
         result = await db.execute(stmt)
         all_units = list(result.scalars().all())
 
@@ -168,51 +179,64 @@ class EmployeeService:
     # -------------------------------------------------------------------------
 
     @staticmethod
-    async def _resolve_or_create_unit(db: AsyncSession, unit_name: str, parent_name: str | None = None) -> OrganizationalUnit:
-        clean_name = unit_name.strip()
-        clean_name = re.sub(r'(?i)alcaldesa', 'Alcalde', clean_name)
-
-        if not clean_name:
-            raise ValidationException("La unidad organizacional no puede estar vacía.")
-
-        parent_id = None
-        if parent_name and parent_name.strip():
-            clean_parent = parent_name.strip()
-            clean_parent = re.sub(r'(?i)alcaldesa', 'Alcalde', clean_parent)
-            stmt_p = select(OrganizationalUnit).where(func.lower(OrganizationalUnit.name) == clean_parent.lower())
-            # Puede existir más de una fila histórica con el mismo nombre: tomar la primera.
-            p_unit = (await db.execute(stmt_p)).scalars().first()
-            if not p_unit:
-                code_cand = "".join(c for c in clean_parent[:6] if c.isalnum()).upper() or "DIR"
-                p_unit = OrganizationalUnit(
-                    name=clean_parent,
-                    code=f"{code_cand}-{uuid.uuid4().hex[:4].upper()}",
-                    parent_id=None,
-                    status="ACTIVE",
-                )
-                db.add(p_unit)
-                await db.flush()
-            parent_id = p_unit.id
-
-        stmt = select(OrganizationalUnit).where(func.lower(OrganizationalUnit.name) == clean_name.lower())
-        unit = (await db.execute(stmt)).scalars().first()
-        if unit:
-            if parent_id and unit.parent_id != parent_id:
-                unit.parent_id = parent_id
-                await db.flush()
+    async def _find_or_add_unit(
+        db: AsyncSession, name: str, parent_id: uuid.UUID | None, *, official: bool
+    ) -> OrganizationalUnit:
+        """Busca una dependencia vigente por nombre (sin distinguir acentos ni mayúsculas) o la registra."""
+        stmt = (
+            select(OrganizationalUnit)
+            .where(OrganizationalUnit.status == "ACTIVE")
+            .order_by(OrganizationalUnit.created_at)
+        )
+        key = name_key(name)
+        matches = [u for u in (await db.execute(stmt)).scalars().all() if name_key(u.name) == key]
+        if parent_id is None and not official and matches:
+            return matches[0]
+        for unit in matches:
+            if unit.parent_id == parent_id:
+                return unit
+        # Los nombres que se repiten en el organigrama (unidades de las subalcaldías) no se trasladan:
+        # moverlos llevaría a todo su personal de un distrito a otro.
+        orphan = next((u for u in matches if u.parent_id is None), None)
+        unit = orphan or (matches[0] if matches and official and is_unique_name(name) else None)
+        if unit and unit.id != parent_id:
+            unit.parent_id = parent_id
+            await db.flush()
             return unit
 
-        code_cand = "".join(c for c in clean_name[:6] if c.isalnum()).upper() or "OU"
-        code = f"{code_cand}-{uuid.uuid4().hex[:4].upper()}"
-        unit = OrganizationalUnit(
-            name=clean_name,
-            code=code,
-            parent_id=parent_id,
-            status="ACTIVE",
-        )
+        code = f"{re.sub(r'[^A-Z0-9]', '', name_key(name).upper())[:8] or 'OU'}-{uuid.uuid4().hex[:6].upper()}"
+        unit = OrganizationalUnit(name=name, code=code, parent_id=parent_id, status="ACTIVE")
         db.add(unit)
         await db.flush()
         return unit
+
+    @staticmethod
+    async def _resolve_or_create_unit(db: AsyncSession, unit_name: str, parent_name: str | None = None) -> OrganizationalUnit:
+        """
+        Ubica la dependencia según el organigrama oficial, con su nombre y su jerarquía oficiales.
+        Un nombre que no figura en el organigrama se conserva como se escribió.
+        """
+        clean_name = re.sub(r'(?i)alcaldesa', 'Alcalde', unit_name.strip())
+        if not clean_name:
+            raise ValidationException("La unidad organizacional no puede estar vacía.")
+        clean_parent = re.sub(r'(?i)alcaldesa', 'Alcalde', (parent_name or "").strip())
+
+        direction, unit = official_placement(clean_parent, clean_name)
+        parent: OrganizationalUnit | None = None
+        if direction:
+            secretaria = secretaria_of(direction)
+            if secretaria and secretaria != direction:
+                parent = await EmployeeService._find_or_add_unit(db, secretaria, None, official=True)
+            parent = await EmployeeService._find_or_add_unit(
+                db, direction, parent.id if parent else None, official=bool(secretaria)
+            )
+        if not unit or name_key(unit) == name_key(direction):
+            if parent is None:
+                parent = await EmployeeService._find_or_add_unit(db, clean_name, None, official=False)
+            return parent
+        return await EmployeeService._find_or_add_unit(
+            db, unit, parent.id if parent else None, official=is_official_unit(unit)
+        )
 
     @staticmethod
     async def _resolve_or_create_position(db: AsyncSession, title: str) -> Position:
@@ -373,6 +397,10 @@ class EmployeeService:
         elif not ou_id and current_user and getattr(current_user, "assigned_unit", None):
             ou = await EmployeeService._resolve_or_create_unit(db, current_user.assigned_unit, norm_dir)
             ou_id = ou.id
+
+        if norm_dir:
+            placed_unit = emp_in.org_unit_name if not emp_in.organizational_unit_id else None
+            norm_dir = official_placement(norm_dir, placed_unit)[0]
 
         emp = Employee(
             employee_id=emp_id,
@@ -569,7 +597,10 @@ class EmployeeService:
             emp.document_hash = hash_blind_index(doc_raw.strip())
 
         if emp_in.parent_unit_name is not None and emp_in.parent_unit_name.strip():
-            emp.direction_name = re.sub(r'(?i)alcaldesa', 'Alcalde', emp_in.parent_unit_name.strip())
+            placed_unit = emp_in.org_unit_name if not emp_in.organizational_unit_id else None
+            emp.direction_name = official_placement(
+                re.sub(r'(?i)alcaldesa', 'Alcalde', emp_in.parent_unit_name.strip()), placed_unit
+            )[0]
         if current_user and emp.created_by_user_id is None:
             emp.created_by_user_id = current_user.id
 

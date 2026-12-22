@@ -19,6 +19,7 @@ from modules.employees.models import Employee, EmployeeHistory, OrganizationalUn
 from modules.employees.schemas import EmployeeImportReport
 from modules.iam.models import User
 from modules.shared.enums import AuditAction, BindingStatus, EmployeeStatus, UserRole
+from modules.shared.organigrama import official_placement
 from modules.social_accounts.models import SocialAccount, SocialPlatform
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -300,12 +301,9 @@ class EmployeePayrollImporter:
                 df.at[i, "employee_id"] = emp_val
 
         # 2. Cargar catálogos de Unidades y Cargos existentes
-        stmt_units = select(OrganizationalUnit)
+        stmt_units = select(OrganizationalUnit).where(OrganizationalUnit.status == "ACTIVE")
         all_units = list((await db.execute(stmt_units)).scalars().all())
         units_by_code: dict[str, OrganizationalUnit] = {u.code.strip().upper(): u for u in all_units}
-        units_by_name: dict[str, OrganizationalUnit] = {u.name.strip().upper(): u for u in all_units}
-        for u in all_units:
-            units_by_name[u.name.strip().lower()] = u
 
         # Cargar plataformas sociales para vincular cuentas de Facebook y TikTok
         stmt_platforms = select(SocialPlatform)
@@ -365,56 +363,19 @@ class EmployeePayrollImporter:
                 # Procesar cada registro dentro de un savepoint anidado para resiliencia total
                 try:
                     async with db.begin_nested():
-                        # Resolver o crear la Dirección padre si se proporcionó
-                        parent_unit: OrganizationalUnit | None = None
-                        if raw_parent_unit:
-                            parent_unit = (
-                                units_by_code.get(raw_parent_unit)
-                                or units_by_name.get(raw_parent_unit)
-                                or units_by_name.get(raw_parent_unit.lower())
-                            )
-                            if not parent_unit:
-                                code_cand = re.sub(r"[^A-Za-z0-9]", "", raw_parent_unit)[:8].upper() or "DIR"
-                                parent_code = f"{code_cand}-{uuid.uuid4().hex[:6].upper()}"
-                                parent_unit = OrganizationalUnit(
-                                    name=raw_parent_unit.title(),
-                                    code=parent_code,
-                                    status="ACTIVE",
-                                )
-                                db.add(parent_unit)
-                                await db.flush()
-                                units_by_code[parent_code.upper()] = parent_unit
-                                units_by_name[raw_parent_unit] = parent_unit
-                                units_by_name[raw_parent_unit.lower()] = parent_unit
-                                units_by_name[parent_unit.name.upper()] = parent_unit
-                                units_by_name[parent_unit.name.lower()] = parent_unit
+                        # Ubicar dirección y unidad según el organigrama oficial (evita duplicados por escritura)
+                        from modules.employees.service import EmployeeService
 
-                        # Resolver o crear Unidad Organizacional si no existe
-                        target_unit: OrganizationalUnit | None = None
-                        if raw_unit:
-                            target_unit = (
-                                units_by_code.get(raw_unit)
-                                or units_by_name.get(raw_unit)
-                                or units_by_name.get(raw_unit.lower())
-                            )
-                            if not target_unit:
-                                code_cand = re.sub(r"[^A-Za-z0-9]", "", raw_unit)[:8].upper() or "UND"
-                                unit_code = f"{code_cand}-{uuid.uuid4().hex[:6].upper()}"
-                                target_unit = OrganizationalUnit(
-                                    name=raw_unit.title(),
-                                    code=unit_code,
-                                    status="ACTIVE",
-                                    parent_id=parent_unit.id if parent_unit else None,
-                                )
-                                db.add(target_unit)
-                                await db.flush()
-                                units_by_code[unit_code.upper()] = target_unit
-                                units_by_name[raw_unit] = target_unit
-                                units_by_name[raw_unit.lower()] = target_unit
-                                units_by_name[target_unit.name.upper()] = target_unit
-                                units_by_name[target_unit.name.lower()] = target_unit
-                            elif parent_unit and target_unit.parent_id != parent_unit.id:
-                                target_unit.parent_id = parent_unit.id
+                        by_code = units_by_code.get(raw_parent_unit)
+                        parent_name = by_code.name if by_code else str(row.get("parent_unit_name", "")).strip()
+                        parent_unit: OrganizationalUnit | None = None
+                        target_unit: OrganizationalUnit | None = units_by_code.get(raw_unit) if raw_unit else None
+                        if raw_unit and not target_unit:
+                            unit_name = str(row.get("org_unit_code", "")).strip()
+                            target_unit = await EmployeeService._resolve_or_create_unit(db, unit_name, parent_name)
+                            parent_name = official_placement(parent_name, unit_name)[0]
+                        if parent_name:
+                            parent_unit = await EmployeeService._resolve_or_create_unit(db, parent_name)
 
                         # Resolver o crear Cargo si no existe
                         target_pos: Position | None = None
@@ -512,27 +473,7 @@ class EmployeePayrollImporter:
                             if user_dir:
                                 dir_for_emp = user_dir
                             if user_unit:
-                                target_unit = (
-                                    units_by_name.get(user_unit)
-                                    or units_by_name.get(user_unit.upper())
-                                    or units_by_name.get(user_unit.lower())
-                                    or units_by_code.get(user_unit.upper())
-                                )
-                                if not target_unit:
-                                    code_cand = re.sub(r"[^A-Za-z0-9]", "", user_unit)[:8].upper() or "UND"
-                                    unit_code = f"OU-{code_cand}-{uuid.uuid4().hex[:6].upper()}"
-                                    target_unit = OrganizationalUnit(
-                                        name=user_unit.strip(),
-                                        code=unit_code,
-                                        parent_id=parent_unit.id if parent_unit else None,
-                                        status="ACTIVE",
-                                    )
-                                    db.add(target_unit)
-                                    await db.flush()
-                                    units_by_name[user_unit] = target_unit
-                                    units_by_name[user_unit.upper()] = target_unit
-                                    units_by_name[user_unit.lower()] = target_unit
-                                    units_by_code[unit_code.upper()] = target_unit
+                                target_unit = await EmployeeService._resolve_or_create_unit(db, user_unit, dir_for_emp)
 
                         if not existing_emp:
                             # Asegurar que emp_id no colisione con nada en DB o en lote

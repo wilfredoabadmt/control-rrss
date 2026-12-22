@@ -343,7 +343,7 @@ async def test_analytics_export_excel(async_db: AsyncSession, super_admin: User)
 async def test_hierarchical_filtering_and_purge(async_db: AsyncSession, super_admin: User):
     """Verifica el filtrado jerárquico tridimensional y la depuración de datos de prueba."""
     # 1. Crear estructura y empleados
-    sec = OrganizationalUnit(id=uuid.uuid4(), name="Secretaría Municipal de Educación y Cultura", code="SEC-EDU")
+    sec = OrganizationalUnit(id=uuid.uuid4(), name="Secretaría Municipal de Desarrollo Humano y Social Integral", code="SEC-DH")
     dir_dep = OrganizationalUnit(id=uuid.uuid4(), name="Dirección de Deportes", code="DIR-DEP", parent_id=sec.id)
     unit_infra = OrganizationalUnit(id=uuid.uuid4(), name="Unidad de Infraestructura", code="U-INFRA", parent_id=dir_dep.id)
     async_db.add_all([sec, dir_dep, unit_infra])
@@ -400,10 +400,10 @@ async def test_hierarchical_filtering_and_purge(async_db: AsyncSession, super_ad
     res_sec = await AnalyticsService.get_overview(
         db=async_db,
         current_user=super_admin,
-        secretaria="Secretaría Municipal de Educación y Cultura",
+        secretaria="Secretaría Municipal de Desarrollo Humano y Social Integral",
     )
     assert res_sec.kpis.total_employees == 1
-    assert "Secretaría Municipal de Educación y Cultura" in res_sec.available_secretarias
+    assert "Secretaría Municipal de Desarrollo Humano y Social Integral" in res_sec.available_secretarias
 
     # Filtro por otra secretaría inexistente en este empleado
     res_other = await AnalyticsService.get_overview(

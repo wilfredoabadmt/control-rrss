@@ -1214,19 +1214,8 @@ class MonitoringHubService:
 
         # 1. Unidad Organizacional
         dept_name = p.department.strip() or "Secretaría Municipal Central"
-        stmt_ou = select(OrganizationalUnit).where(
-            func.lower(OrganizationalUnit.name) == dept_name.lower()
-        )
-        ou = (await db.execute(stmt_ou)).scalar_one_or_none()
-        if not ou:
-            code_candidate = re.sub(r"[^A-Za-z0-9]", "", dept_name[:8]).upper() or "OU-GEN"
-            ou = OrganizationalUnit(
-                name=dept_name,
-                code=f"{code_candidate}-{str(uuid.uuid4())[:4]}",
-                status="ACTIVE",
-            )
-            db.add(ou)
-            await db.flush()
+        from modules.employees.service import EmployeeService
+        ou = await EmployeeService._resolve_or_create_unit(db, dept_name)
 
         # 2. Cargo
         pos_title = p.position.strip() or "Funcionario Municipal"

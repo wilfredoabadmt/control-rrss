@@ -35,6 +35,13 @@ from modules.interactions.matcher import InteractionMatcher, MatchStatus
 from modules.interactions.models import Interaction
 from modules.monitoring.service import MonitoringHubService
 from modules.shared.enums import BindingStatus, DataOriginType, VerificationStatus
+from modules.shared.organigrama import (
+    ALL_SECRETARIAS,
+    name_key,
+    official_direction,
+    resolve_org_hierarchy,
+    same_unit,
+)
 from modules.social_accounts.models import SocialAccount
 from modules.verification.models import Verification
 from openpyxl import Workbook
@@ -57,530 +64,6 @@ REACTION_METADATA: dict[str, dict[str, str]] = {
     "COMMENT": {"label": "Comentarios", "color": "#10b981"},
     "SHARE": {"label": "Compartidos", "color": "#6366f1"},
 }
-
-# Ruta al archivo JSON de organigrama (usado como fuente canónica con fallback)
-_ORGANIGRAMA_JSON_PATH = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
-    "data", "organigrama.json"
-)
-
-
-def _load_organigrama_from_json() -> list[dict[str, Any]]:
-    """
-    Carga la jerarquía organizativa desde backend/data/organigrama.json.
-    Si el archivo no existe o falla, retorna una lista vacía (se usará fallback hardcodeado).
-    """
-    if not os.path.exists(_ORGANIGRAMA_JSON_PATH):
-        return []
-    try:
-        with open(_ORGANIGRAMA_JSON_PATH, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        return data.get("hierarchy", [])
-    except (json.JSONDecodeError, IOError, OSError):
-        return []
-
-
-def _merge_fuzzy_aliases(hierarchy: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """
-    Agrega aliases de coincidencia flexible a las unidades de Dirección de Comunicación.
-    Estos aliases permiten que nombres como 'Dicom', 'Comunicacion Digital' coincidan
-    con 'Dirección de Comunicación' mediante fuzzy matching en resolve_org_hierarchy().
-    """
-    dicom_unidades = [
-        "Prensa",
-        "Post Producción",
-        "Dicom",
-        "Comunicacion Digital",
-        "Comunicación Digital",
-        "Imagen Corporativo",
-        "Imagen Corporativa",
-        "Secretaría",
-        "Secretaria",
-        "Secretario",
-        "Dirección Central de Comunicación",
-    ]
-
-    for sec_item in hierarchy:
-        direcciones = sec_item.get("direcciones", {})
-        if "Dirección de Comunicación" in direcciones:
-            direcciones["Dirección de Comunicación"].extend(
-                [u for u in dicom_unidades if u not in direcciones["Dirección de Comunicación"]]
-            )
-
-    return hierarchy
-
-
-# Carga preferente desde JSON, con fallback hardcodeado para garantizar disponibilidad
-_ORGANIGRAMA_HIERARCHY_RAW: list[dict[str, Any]] = _load_organigrama_from_json()
-
-if _ORGANIGRAMA_HIERARCHY_RAW:
-    # Si el JSON se cargó exitosamente, transformar su estructura y agregar aliases
-    _hierarchy_transformed = [
-        {
-            "secretaria": sec["secretaria"],
-            "direcciones": sec.get("direcciones", {}),
-        }
-        for sec in _ORGANIGRAMA_HIERARCHY_RAW
-    ]
-    ORGANIGRAMA_HIERARCHY: list[dict[str, Any]] = _merge_fuzzy_aliases(_hierarchy_transformed)
-else:
-    # Fallback hardcodeado (último recurso) - incluye todas las secretarías y direcciones
-    # con aliases de coincidencia flexibles para Dirección de Comunicación
-    ORGANIGRAMA_HIERARCHY: list[dict[str, Any]] = [
-        {
-            "secretaria": "Despacho Alcalde",
-            "direcciones": {
-                "Dirección de Comunicación": [
-                    "Unidad de Prensa",
-                    "Unidad de Imagen Corporativa",
-                    "Unidad de Comunicación Digital",
-                    "Prensa",
-                    "Post Producción",
-                    "Post Produccion",
-                    "Dicom",
-                    "Comunicacion Digital",
-                    "Comunicación Digital",
-                    "Imagen Corporativo",
-                    "Imagen Corporativa",
-                    "Secretaría",
-                    "Secretaria",
-                    "Secretario",
-                    "Dirección Central de Comunicación",
-                ],
-                "Dirección General de Asesoría Legal": [
-                    "Unidad de Transparencia y Lucha Contra la Corrupción",
-                    "Unidad de Normas Municipales y Asuntos Administrativos",
-                    "Unidad de Asuntos Jurisdiccionales",
-                    "Unidad de Defensa y Regularización de Bienes de Dominio Municipal",
-                ],
-                "Dirección de Planificación": [
-                    "Unidad de Planificación Estratégica",
-                    "Unidad de Programación de Operaciones",
-                    "Unidad de Inversión Pública y Seguimiento",
-                    "Unidad de Ordenamiento Territorial",
-                ],
-                "Despacho Central del Alcalde": [
-                    "Unidad de Relaciones Públicas y Protocolo",
-                    "Unidad Sumariante",
-                    "Unidad de Auditoria Interna",
-                    "Despacho Central del Alcalde",
-                ],
-            },
-        },
-        {
-        "secretaria": "Secretaría Municipal de Gestión Institucional",
-        "direcciones": {
-            "Dirección de Atención Ciudadana": [
-                "Unidad de Coordinación con Sub Alcaldías",
-                "Unidad de Archivo Central",
-                "Unidad de Prevención de Conflictos",
-                "Unidad de Sistema Único de Trámites",
-            ],
-            "Secretaría Central de Gestión Institucional": [
-                "Unidad del Observatorio Municipal",
-                "Unidad de Gestión Social",
-                "Secretaría Central de Gestión Institucional",
-            ],
-        },
-    },
-    {
-        "secretaria": "Secretaría Municipal de Movilidad Urbana",
-        "direcciones": {
-            "Dirección de Regulación de la Movilidad Urbana": [
-                "Unidad de Regulación del Transporte",
-                "Unidad de Señalización y Semaforización",
-            ],
-            "Dirección Municipal de Transporte Público – Bus Municipal": [
-                "Unidad de Mantenimiento",
-                "Unidad de Operaciones",
-                "Unidad de Administración y Recaudo",
-            ],
-            "Secretaría Central de Movilidad Urbana": [
-                "Unidad de Planificación de la Movilidad Urbana Sostenible",
-                "Unidad Guardia Municipal de Transporte",
-                "Secretaría Central de Movilidad Urbana",
-            ],
-        },
-    },
-    {
-        "secretaria": "Secretaría Municipal de Administración y Finanzas",
-        "direcciones": {
-            "Dirección de Contrataciones": [
-                "Unidad de Adquisiciones y Contrataciones Menores",
-                "Unidad Jurídica de Contrataciones",
-                "Unidad de Licitaciones",
-            ],
-            "Dirección Administrativa": [
-                "Unidad de Activos Fijos",
-                "Unidad de Servicios Generales y Mantenimiento",
-                "Unidad de Almacenes",
-                "Unidad de Administración de Sistemas de Información",
-            ],
-            "Dirección de Talento Humano": [
-                "Unidad de Registro",
-                "Unidad de Asesoría Legal DTH",
-                "Unidad de Planillas y Control",
-                "Unidad de Selección y Contratación",
-                "Unidad de Capacitación y Evaluación",
-                "Unidad de Desarrollo Organizacional",
-            ],
-            "Dirección del Tesoro Municipal": [
-                "Unidad de Tesorería",
-                "Unidad de Presupuesto",
-                "Unidad de Contabilidad",
-                "Unidad de Crédito Público y Gestión de Financiamiento",
-            ],
-            "Dirección de Administración Tributaria Municipal": [
-                "Unidad de Ingresos y Control Tributario",
-                "Unidad de Asesoría Jurídica y Cobranza Coactiva",
-                "Unidad de Fiscalización y Recaudaciones",
-            ],
-        },
-    },
-    {
-        "secretaria": "Secretaría Municipal de Educación y Cultura",
-        "direcciones": {
-            "Dirección de Deportes": [
-                "Unidad de Infraestructura",
-                "Unidad de Fortalecimiento Deportivo",
-            ],
-            "Dirección de Cultura Escuela Municipal de Artes": [
-                "Unidad de Fomento a Iniciativas Artísticas y Culturales",
-                "Unidad de Administración de Espacios Culturales",
-            ],
-            "Dirección de Atención Servicios de Educación": [
-                "Unidad de Programas Educativos",
-            ],
-            "Dirección de Adm. y Mejora de la Infraestructura y Equipamiento Educativo": [
-                "Unidad de Mejora de la Infraestructura y Equipamiento Educativo",
-                "Unidad de Regularización Bienes Inmuebles Sector de Educación",
-            ],
-            "Secretaría Central de Educación y Cultura": [
-                "Unidad de Turismo",
-                "Secretaría Central de Educación y Cultura",
-            ],
-        },
-    },
-    {
-        "secretaria": "Secretaría Municipal de Desarrollo Humano y Social Integral",
-        "direcciones": {
-            "Dirección de Niñez Género y Atención Social": [
-                "Unidad de la Mujer",
-                "Unidad de la Infancia Niñez y Adolescencia",
-                "Unidad de Atención Integral a la Familia",
-            ],
-            "Dirección de Desarrollo Integral": [
-                "Unidad de Adultos Mayores",
-                "Unidad de la Juventud",
-                "Unidad de Atención a Personas con Discapacidad",
-            ],
-            "Dirección de Seguridad Pública Programas de Seguridad Ciudadana y Soluciones Tecnológicas": [
-                "Intendencia Guardia y Banda Municipal",
-                "Unidad de Programas de Seguridad Ciudadana y Soluciones Tecnológicas",
-            ],
-            "Secretaría Central de Desarrollo Humano": [
-                "Unidad de Poblaciones Diversas",
-                "Secretaría Central de Desarrollo Humano",
-            ],
-        },
-    },
-    {
-        "secretaria": "Secretaría Municipal de Salud",
-        "direcciones": {
-            "Dirección de Gestión en Salud": [
-                "Unidad de Promoción y Prevención",
-                "Unidad de Epidemiología",
-            ],
-            "Dirección de Gestión Servicios de Salud Nivel Desconcentrado": [
-                "Unidad de Programas y Proyectos",
-            ],
-            "Dirección de Establecimientos de Salud de Primer Nivel": [
-                "Unidad de Planificación Municipal en Salud",
-            ],
-            "Secretaría Central de Salud": [
-                "Unidad Técnica de Administración del S.U.S.",
-                "Secretaría Central de Salud",
-            ],
-        },
-    },
-    {
-        "secretaria": "Secretaría Municipal de Infraestructura Pública",
-        "direcciones": {
-            "Dirección de Proyectos Municipales": [
-                "Unidad de Proyectos Municipales",
-                "Unidad de Proyectos Estratégicos",
-            ],
-            "Dirección de Supervisión de Obras": [
-                "Unidad de Supervisión de Obras Municipales",
-                "Unidad de Supervisión de Obras Estratégicas",
-                "Unidad de Cierre de Proyectos",
-            ],
-            "Dirección de Fiscalización de Obras": [
-                "Unidad de Fiscalización de Proyectos Estratégicos",
-                "Unidad de Fiscalización de Proyectos Municipales",
-            ],
-            "Dirección de Obras Municipales": [
-                "Unidad de Infraestructura Vial",
-                "Unidad de Infraestructura Municipal",
-                "Unidad de Pavimentos",
-                "Unidad de Mantenimiento y Bacheo",
-                "Unidad de Administración de Maquinarias",
-            ],
-            "Dirección de Alumbrado Público": [
-                "Unidad de Programas y Proyectos de Alumbrado Público",
-                "Unidad Operativa de Alumbrado Público",
-            ],
-        },
-    },
-    {
-        "secretaria": "Secretaría Municipal de Agua Saneamiento Gestión Ambiental y Riesgos",
-        "direcciones": {
-            "Dirección de Gestión Integral de Residuos": [
-                "Unidad de Gestión de Residuos",
-                "Unidad de Seguimiento y Control",
-            ],
-            "Dirección de Saneamiento Básico Recursos Hídricos y Control Ambiental": [
-                "Unidad de Saneamiento Básico",
-                "Unidad de Recursos Hídricos y Drenaje Pluvial",
-                "Unidad de Control y Monitoreo Ambiental",
-            ],
-            "Dirección de Gestión de Riesgos": [
-                "Unidad de Prevención de Riesgos",
-                "Centro de Operaciones de Emergencia",
-            ],
-            "Dirección de Forestación y Áreas Protegidas": [
-                "Unidad de Áreas Verdes Protegidas y Bofedales",
-                "Unidad de Forestación",
-            ],
-            "Secretaría Central de Agua y Gestión Ambiental": [
-                "Unidad de Prevención y Calidad Ambiental",
-                "Secretaría Central de Agua y Gestión Ambiental",
-            ],
-        },
-    },
-    {
-        "secretaria": "Secretaría Municipal de Desarrollo Económico",
-        "direcciones": {
-            "Dirección de Desarrollo Productivo Artesanal": [
-                "Unidad de Promoción Artesanal",
-                "Unidad de Desarrollo Productivo Artesanal",
-            ],
-            "Dirección de Agropecuaria y Seguridad Alimentaria": [
-                "Unidad de Fortalecimiento Agropecuario",
-                "Unidad de Gestión de Proyectos Agropecuarios",
-            ],
-            "Dirección de Desarrollo Productivo de Pequeñas y Medianas Empresas": [
-                "Unidad de Competitividad y Productividad",
-                "Unidad de Innovación y Emprendimiento",
-            ],
-            "Dirección de Servicios Municipales e Iniciativas Económicas": [
-                "Unidad de Administración de Servicios Municipales",
-                "Unidad de Iniciativas Económicas",
-            ],
-            "Dirección de Ferias y Mercados": [
-                "Unidad de Ferias",
-                "Unidad de Mercados",
-            ],
-            "Dirección de Administración Territorial y Catastro": [
-                "Unidad de Catastro Municipal y Cartografía",
-                "Unidad de Vialidad",
-                "Unidad de Administración Territorial",
-                "Unidad Jurídica de Administración Territorial",
-                "Unidad de Límites",
-            ],
-        },
-    },
-    {
-        "secretaria": "Subalcaldías",
-        "direcciones": {
-            "Subalcaldía Distrito Municipal 1": [
-                "Asesoría Jurídica",
-                "Unidad de Finanzas y Administración",
-                "Unidad de Infraestructura Pública",
-                "Unidad de Desarrollo Humano",
-            ],
-            "Subalcaldía Distrito Municipal 2": [
-                "Asesoría Jurídica",
-                "Unidad de Finanzas y Administración",
-                "Unidad de Infraestructura Pública",
-                "Unidad de Desarrollo Humano",
-            ],
-            "Subalcaldía Distrito Municipal 3": [
-                "Asesoría Jurídica",
-                "Unidad de Finanzas y Administración",
-                "Unidad de Infraestructura Pública",
-                "Unidad de Desarrollo Humano",
-            ],
-            "Subalcaldía Distrito Municipal 4": [
-                "Asesoría Jurídica",
-                "Unidad de Finanzas y Administración",
-                "Unidad de Infraestructura Pública",
-                "Unidad de Desarrollo Humano",
-            ],
-            "Subalcaldía Distrito Municipal 5": [
-                "Asesoría Jurídica",
-                "Unidad de Finanzas y Administración",
-                "Unidad de Infraestructura Pública",
-                "Unidad de Desarrollo Humano",
-            ],
-            "Subalcaldía Distrito Municipal 6": [
-                "Asesoría Jurídica",
-                "Unidad de Finanzas y Administración",
-                "Unidad de Infraestructura Pública",
-                "Unidad de Desarrollo Humano",
-            ],
-            "Subalcaldía Distrito Municipal 7": [
-                "Asesoría Jurídica",
-                "Unidad de Finanzas y Administración",
-                "Unidad de Infraestructura Pública",
-                "Unidad de Desarrollo Humano",
-                "Hospital Municipal Modelo Corea",
-                "Terminal Metropolitana El Alto",
-            ],
-            "Subalcaldía Distrito Municipal 8": [
-                "Asesoría Jurídica",
-                "Unidad de Finanzas y Administración",
-                "Unidad de Infraestructura Pública",
-                "Unidad de Desarrollo Humano",
-                "Hospital Municipal Boliviano Holandés",
-            ],
-            "Subalcaldía Distrito Municipal 9": [
-                "Asesoría Jurídica",
-                "Unidad de Finanzas y Administración",
-                "Unidad de Infraestructura Pública",
-                "Unidad de Desarrollo Humano",
-                "Hospital Municipal Modelo Boliviano Japonés",
-                "Hospital Municipal Qullañ Uta",
-            ],
-            "Subalcaldía Distrito Municipal 10": [
-                "Asesoría Jurídica",
-                "Unidad de Finanzas y Administración",
-                "Unidad de Infraestructura Pública",
-                "Unidad de Desarrollo Humano",
-                "Laboratorio Industrial de Oxígeno Medicinal GAMEA",
-            ],
-            "Subalcaldía Distrito Municipal 11": [
-                "Asesoría Jurídica",
-                "Unidad de Finanzas y Administración",
-                "Unidad de Infraestructura Pública",
-                "Unidad de Desarrollo Humano",
-            ],
-            "Subalcaldía Distrito Municipal 12": [
-                "Asesoría Jurídica",
-                "Unidad de Finanzas y Administración",
-                "Unidad de Infraestructura Pública",
-                "Unidad de Desarrollo Humano",
-            ],
-            "Subalcaldía Distrito Municipal 13": [
-                "Asesoría Jurídica",
-                "Unidad de Finanzas y Administración",
-                "Unidad de Infraestructura Pública",
-                "Unidad de Desarrollo Humano",
-            ],
-            "Subalcaldía Distrito Municipal 14": [
-                "Asesoría Jurídica",
-                "Unidad de Finanzas y Administración",
-                "Unidad de Infraestructura Pública",
-                "Unidad de Desarrollo Humano",
-            ],
-        },
-    },
-]
-
-ALL_SECRETARIAS: list[str] = [sec["secretaria"] for sec in ORGANIGRAMA_HIERARCHY]
-
-
-def normalize_direction_name(dir_name: str | None) -> str:
-    """
-    Normaliza sinónimos, acrónimos y abreviaturas a sus nombres oficiales de Dirección.
-    Especialmente unifica 'DICOM', 'Dircom', 'Comunicación' -> 'Dirección de Comunicación'.
-    """
-    if not dir_name:
-        return ""
-    d_clean = dir_name.strip()
-    d_norm = d_clean.lower()
-    # Aliases de Dirección de Comunicación (DICOM)
-    if (
-        d_norm in ("dicom", "dircom", "dcom")
-        or "comunicaci" in d_norm
-        or "prensa y comunicaci" in d_norm
-    ):
-        return "Dirección de Comunicación"
-    # Aliases de Talento Humano
-    if (
-        d_norm in ("rrhh", "dth")
-        or "talento humano" in d_norm
-        or "recursos humanos" in d_norm
-    ):
-        return "Dirección de Talento Humano"
-    # Aliases de Asesoría Legal
-    if "asesor" in d_norm and "legal" in d_norm:
-        return "Dirección General de Asesoría Legal"
-    # Aliases de Planificación
-    if "planificaci" in d_norm:
-        return "Dirección de Planificación"
-    return d_clean
-
-
-def resolve_org_hierarchy(direction_name: str | None, unit_name: str | None) -> tuple[str, str, str]:
-    """
-    Resuelve la tríada (secretaría, dirección, unidad) a partir de los datos disponibles del funcionario,
-    normalizando sinónimos oficiales como DICOM -> Dirección de Comunicación.
-    """
-    d_clean = normalize_direction_name((direction_name or "").strip())
-    u_clean = (unit_name or "").strip()
-
-    # 1. Intentar resolver por el nombre de la dirección si está especificado
-    if d_clean and d_clean.lower() not in ("otras direcciones", "no especificada", "none", ""):
-        d_norm = d_clean.lower()
-        for sec_item in ORGANIGRAMA_HIERARCHY:
-            if d_norm == sec_item["secretaria"].lower():
-                return sec_item["secretaria"], "Dirección Central", u_clean or "Sin Unidad Asignada"
-            for dir_nombre, unidades in sec_item["direcciones"].items():
-                if d_norm == dir_nombre.lower() or d_norm in dir_nombre.lower() or dir_nombre.lower() in d_norm:
-                    return sec_item["secretaria"], dir_nombre, u_clean or "Sin Unidad Asignada"
-
-    # 2. Intentar resolver por el nombre de la unidad (insensible a acentos)
-    if u_clean and u_clean.lower() not in ("no asignada", "sin unidad asignada", "none", ""):
-        def _clean_accents(s: str) -> str:
-            return s.lower().replace("á", "a").replace("é", "e").replace("í", "i").replace("ó", "o").replace("ú", "u")
-
-        u_norm = _clean_accents(u_clean)
-        for sec_item in ORGANIGRAMA_HIERARCHY:
-            for dir_nombre, unidades in sec_item["direcciones"].items():
-                if any(
-                    u_norm == _clean_accents(u)
-                    or u_norm in _clean_accents(u)
-                    or _clean_accents(u) in u_norm
-                    for u in unidades
-                ):
-                    return sec_item["secretaria"], dir_nombre, u_clean
-
-    # 3. Detección especial de menciones a Subalcaldías / Distritos
-    text_to_check = f"{d_clean} {u_clean}".lower()
-    if "subalcal" in text_to_check or "sub alcal" in text_to_check or "distrito" in text_to_check:
-        for i in range(1, 15):
-            if (
-                f"distrito municipal {i}" in text_to_check
-                or f"distrito municipal - {i}" in text_to_check
-                or f"distrito {i}" in text_to_check
-                or f"d-{i}" in text_to_check
-                or f"d{i}" in text_to_check
-            ):
-                return "Subalcaldías", f"Subalcaldía Distrito Municipal {i}", u_clean or "Sin Unidad Asignada"
-        return "Subalcaldías", "Subalcaldía Distrito Municipal 1", u_clean or "Sin Unidad Asignada"
-
-    # 4. Fallback limpio sin inventar pertenencia a Comunicación
-    resolved_dir = d_clean or "Otras Direcciones"
-    resolved_sec = "Otras Dependencias"
-    # Verificar si coincide con alguna secretaría conocida
-    for sec_item in ORGANIGRAMA_HIERARCHY:
-        if d_clean and d_clean.lower() in sec_item["secretaria"].lower():
-            resolved_sec = sec_item["secretaria"]
-            break
-
-    return resolved_sec, resolved_dir, u_clean or "Sin Unidad Asignada"
-
 
 _hierarchy_cache: tuple[float, dict[str, tuple[str, str, str]]] | None = None
 _HIERARCHY_CACHE_TTL = 120.0
@@ -641,6 +124,24 @@ async def get_emp_hierarchy_map_fast(db: AsyncSession) -> dict[str, tuple[str, s
     return emp_db_map
 
 
+def _matches_hierarchy(
+    resolved: tuple[str, str, str],
+    secretaria: str | None,
+    direction: str | None,
+    unit: str | None,
+) -> bool:
+    """Aplica los filtros Secretaría -> Dirección -> Unidad sobre la ubicación oficial del funcionario."""
+    sec_res, dir_res, unit_res = resolved
+    if secretaria and secretaria != "ALL" and name_key(secretaria) != name_key(sec_res):
+        return False
+    if direction and direction != "ALL":
+        if name_key(official_direction(direction) or direction) != name_key(dir_res):
+            return False
+    if unit and unit != "ALL" and not same_unit(unit, unit_res):
+        return False
+    return True
+
+
 class AnalyticsService:
 
     @classmethod
@@ -697,22 +198,6 @@ class AnalyticsService:
         # 2. Cargar mapeo de empleados desde la base de datos para máxima precisión y rapidez
         emp_db_map = await get_emp_hierarchy_map_fast(db)
 
-        # Helper para normalizar cadenas comparando acentos y espacios
-        def _clean_str(s: str | None) -> str:
-            if not s:
-                return ""
-            return s.lower().replace("á", "a").replace("é", "e").replace("í", "i").replace("ó", "o").replace("ú", "u").strip()
-
-        def _strip_unit(s: str | None) -> str:
-            if not s:
-                return ""
-            c = _clean_str(s)
-            for pfx in ("unidad de ", "unidad del ", "unidad d ", "unidad "):
-                if c.startswith(pfx):
-                    c = c[len(pfx):]
-                    break
-            return c.strip()
-
         # 3. Filtrar filas de funcionarios según la jerarquía solicitada estrictamente
         filtered_rows = []
         for r in all_rows:
@@ -720,52 +205,8 @@ class AnalyticsService:
                 r.employee_id, resolve_org_hierarchy(r.department, r.department)
             )
 
-            # Filtro por Secretaría
-            if secretaria and secretaria != "ALL":
-                sec_target = _clean_str(secretaria)
-                matches_sec = (_clean_str(sec_res) == sec_target) or (
-                    "subalcal" in _clean_str(sec_res) and "subalcal" in sec_target
-                )
-                if not matches_sec:
-                    continue
-
-            # Filtro por Dirección
-            if direction and direction != "ALL":
-                d_target = _clean_str(normalize_direction_name(direction))
-                dir_clean = _clean_str(dir_res)
-                matches_dir = (
-                    dir_clean == d_target
-                    or (
-                        ("subalcal" in dir_clean or "distrito" in dir_clean)
-                        and ("subalcal" in d_target or "distrito" in d_target)
-                        and any(
-                            f" {i}" in dir_clean and f" {i}" in d_target
-                            for i in range(1, 15)
-                        )
-                    )
-                )
-                if not matches_dir:
-                    continue
-
-            # Filtro por Unidad (Estricto: solo servidores de esta unidad operativa)
-            if unit and unit != "ALL":
-                u_target_full = _clean_str(unit)
-                u_target_clean = _strip_unit(unit)
-                u_res_full = _clean_str(unit_res)
-                u_res_clean = _strip_unit(unit_res)
-                r_dept_full = _clean_str(r.department)
-                r_dept_clean = _strip_unit(r.department)
-
-                matches_unit = (
-                    (u_res_full == u_target_full)
-                    or (u_res_clean == u_target_clean and len(u_target_clean) >= 3)
-                    or (u_target_clean in u_res_clean and len(u_target_clean) >= 4 and u_res_clean not in ("sin unidad asignada", "no asignada", "none"))
-                    or (u_res_clean in u_target_clean and len(u_res_clean) >= 4 and u_res_clean not in ("sin unidad asignada", "no asignada", "none"))
-                    or (r_dept_full == u_target_full)
-                    or (r_dept_clean == u_target_clean and len(u_target_clean) >= 3 and r_dept_clean not in ("sin unidad asignada", "no asignada", "none"))
-                )
-                if not matches_unit:
-                    continue
+            if not _matches_hierarchy((sec_res, dir_res, unit_res), secretaria, direction, unit):
+                continue
 
             filtered_rows.append((r, sec_res, dir_res, unit_res))
 
@@ -1150,70 +591,14 @@ class AnalyticsService:
         total_available_posts = len(pubs)
         active_pub_ids = {p.publication_id for p in pubs}
 
-        # Helper para normalizar cadenas comparando acentos y espacios
-        def _clean_str(s: str | None) -> str:
-            if not s:
-                return ""
-            return s.lower().replace("á", "a").replace("é", "e").replace("í", "i").replace("ó", "o").replace("ú", "u").strip()
-
-        def _strip_unit(s: str | None) -> str:
-            if not s:
-                return ""
-            c = _clean_str(s)
-            for pfx in ("unidad de ", "unidad del ", "unidad d ", "unidad "):
-                if c.startswith(pfx):
-                    c = c[len(pfx):]
-                    break
-            return c.strip()
-
         items: list[EmployeeAnalyticsItem] = []
         for r in all_rows:
             sec_res, dir_res, unit_res = emp_db_map.get(
                 r.employee_id, resolve_org_hierarchy(r.department, r.department)
             )
 
-            # Filtros jerárquicos estrictos
-            if secretaria and secretaria != "ALL":
-                sec_target = _clean_str(secretaria)
-                matches_sec = (_clean_str(sec_res) == sec_target) or (
-                    "subalcal" in _clean_str(sec_res) and "subalcal" in sec_target
-                )
-                if not matches_sec:
-                    continue
-            if direction and direction != "ALL":
-                d_target = _clean_str(normalize_direction_name(direction))
-                dir_clean = _clean_str(dir_res)
-                matches_dir = (
-                    dir_clean == d_target
-                    or (
-                        ("subalcal" in dir_clean or "distrito" in dir_clean)
-                        and ("subalcal" in d_target or "distrito" in d_target)
-                        and any(
-                            f" {i}" in dir_clean and f" {i}" in d_target
-                            for i in range(1, 15)
-                        )
-                    )
-                )
-                if not matches_dir:
-                    continue
-            if unit and unit != "ALL":
-                u_target_full = _clean_str(unit)
-                u_target_clean = _strip_unit(unit)
-                u_res_full = _clean_str(unit_res)
-                u_res_clean = _strip_unit(unit_res)
-                r_dept_full = _clean_str(r.department)
-                r_dept_clean = _strip_unit(r.department)
-
-                matches_unit = (
-                    (u_res_full == u_target_full)
-                    or (u_res_clean == u_target_clean and len(u_target_clean) >= 3)
-                    or (u_target_clean in u_res_clean and len(u_target_clean) >= 4 and u_res_clean not in ("sin unidad asignada", "no asignada", "none"))
-                    or (u_res_clean in u_target_clean and len(u_res_clean) >= 4 and u_res_clean not in ("sin unidad asignada", "no asignada", "none"))
-                    or (r_dept_full == u_target_full)
-                    or (r_dept_clean == u_target_clean and len(u_target_clean) >= 3 and r_dept_clean not in ("sin unidad asignada", "no asignada", "none"))
-                )
-                if not matches_unit:
-                    continue
+            if not _matches_hierarchy((sec_res, dir_res, unit_res), secretaria, direction, unit):
+                continue
 
             user_reacts = 0
             user_comments = 0
@@ -1966,45 +1351,9 @@ class AnalyticsService:
             if author_type == "CITIZENS_ONLY" and is_emp:
                 continue
 
-            # Filtrar por secretaría
-            if secretaria and secretaria != "ALL":
-                sec_target = secretaria.strip().lower()
-                matches_sec = (sec_val.lower() == sec_target) or ("subalcal" in sec_val.lower() and "subalcal" in sec_target)
-                if not matches_sec:
-                    continue
-
-            # Filtrar por dirección
-            if direction and direction != "ALL":
-                d_target = normalize_direction_name(direction).strip().lower()
-                matches_dir = (dir_val.lower() == d_target) or (
-                    ("subalcal" in dir_val.lower() or "distrito" in dir_val.lower())
-                    and ("subalcal" in d_target or "distrito" in d_target)
-                )
-                if not matches_dir:
-                    continue
-
-            # Filtrar por unidad operativa dependiente
-            if unit and unit != "ALL":
-                def _strip_u(s: str) -> str:
-                    c = s.lower().strip()
-                    for pfx in ("unidad de ", "unidad del ", "unidad d ", "unidad "):
-                        if c.startswith(pfx):
-                            return c[len(pfx):].strip()
-                    return c
-
-                u_target_full = unit.strip().lower()
-                u_target_clean = _strip_u(unit)
-                u_clean_full = (unit_val or "").strip().lower()
-                u_clean_stripped = _strip_u(unit_val or "")
-
-                matches_unit = (
-                    (u_clean_full == u_target_full)
-                    or (u_clean_stripped == u_target_clean and len(u_target_clean) >= 3)
-                    or (u_target_clean in u_clean_stripped and len(u_target_clean) >= 4 and u_clean_stripped not in ("sin unidad asignada", "no asignada", "none"))
-                    or (u_clean_stripped in u_target_clean and len(u_clean_stripped) >= 4 and u_clean_stripped not in ("sin unidad asignada", "no asignada", "none"))
-                )
-                if not matches_unit:
-                    continue
+            # Filtrar por secretaría, dirección y unidad
+            if not _matches_hierarchy((sec_val, dir_val, unit_val), secretaria, direction, unit):
+                continue
 
             # Filtrar por término de búsqueda
             c_text = it.content_text or ""
