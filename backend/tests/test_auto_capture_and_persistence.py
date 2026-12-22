@@ -296,3 +296,206 @@ async def test_meta_webhook_feed_persists_comment_and_verifies_employee(async_db
     ).scalars().all()
     assert len(vers) == 1
     assert vers[0].employee_id == emp.employee_id
+
+
+async def _capture_context(db: AsyncSession) -> tuple[User, Employee, SocialPlatform]:
+    user = User(email="captura@elalto.gob.bo", full_name="Operador", password_hash="x", is_active=True, workspace_type="GLOBAL")
+    unit = OrganizationalUnit(name="Unidad Captura", code="UCAP-01", status="ACTIVE")
+    db.add_all([user, unit])
+    await db.flush()
+    emp = Employee(
+        employee_id="GAMEA-313131",
+        document_number_encrypted="enc",
+        document_hash="hash_313131",
+        first_name="Rosmery",
+        last_name="Choque Villca",
+        organizational_unit_id=unit.id,
+        status=EmployeeStatus.ACTIVE.value,
+    )
+    db.add(emp)
+    await db.flush()
+    plat = (await db.execute(select(SocialPlatform).where(SocialPlatform.name == "FACEBOOK"))).scalar_one()
+    return user, emp, plat
+
+
+@pytest.mark.asyncio
+async def test_auto_capture_names_anonymous_comments_instead_of_duplicating(async_db: AsyncSession):
+    """El comentario que Meta entregó sin autor se completa con el nombre leído por la extensión."""
+    user, emp, plat = await _capture_context(async_db)
+    pub = Publication(
+        platform_id=plat.id,
+        external_post_id="1612864202296619_700700700",
+        post_url="https://www.facebook.com/reel/900900900/",
+        published_at=datetime.now(UTC),
+        content_text="Reel",
+    )
+    async_db.add(pub)
+    await async_db.flush()
+    for comment_id in ("111111", "222222"):
+        async_db.add(
+            Interaction(
+                publication_id=pub.id,
+                platform_id=plat.id,
+                interaction_type="COMMENT",
+                external_interaction_id=f"700700700_{comment_id}",
+                external_author_id="anonimo",
+                external_author_name="Usuario Facebook",
+                content_text="Texto",
+                capture_method="POLLING",
+                data_origin_type="CITIZEN_COMMENT_ON_OFFICIAL",
+                captured_at=datetime.now(UTC),
+            )
+        )
+    await async_db.commit()
+
+    req = AutoCapturePostRequest(
+        post_url="https://www.facebook.com/reel/900900900",
+        external_post_id="900900900",
+        comments=[
+            AutoCapturedCommentItem(author_name="Rosmery Choque Villca", comment_text="Texto", external_comment_id="111111"),
+            AutoCapturedCommentItem(author_name="Vecina Zona Norte", comment_text="Texto", external_comment_id="222222"),
+        ],
+    )
+    for _ in range(2):
+        res = await MonitoringHubService.auto_capture_post(async_db, req, user)
+        assert res.publication_id == pub.id
+        assert res.comments_matched == 1
+
+    rows = (await async_db.execute(select(Interaction).where(Interaction.publication_id == pub.id))).scalars().all()
+    assert {r.external_author_name for r in rows} == {"Rosmery Choque Villca", "Vecina Zona Norte"}
+    assert len(rows) == 2
+    vers = (await async_db.execute(select(Verification))).scalars().all()
+    assert [v.employee_id for v in vers] == [emp.employee_id]
+
+
+@pytest.mark.asyncio
+async def test_auto_capture_unknown_reaction_type_keeps_registered_one(async_db: AsyncSession):
+    user, _, _ = await _capture_context(async_db)
+
+    def request(reaction_type: str | None) -> AutoCapturePostRequest:
+        return AutoCapturePostRequest(
+            post_url="https://www.facebook.com/ElAlto/posts/pfbid0AbCdEf",
+            external_post_id="800800800",
+            reactions=[AutoCapturedReactionItem(author_name="Rosmery Choque Villca", reaction_type=reaction_type)],
+        )
+
+    first = await MonitoringHubService.auto_capture_post(async_db, request("LOVE"), user)
+    second = await MonitoringHubService.auto_capture_post(async_db, request(None), user)
+    assert first.publication_id == second.publication_id
+    assert second.matched_employees[0].reaction_type == "LOVE"
+    pub = (await async_db.execute(select(Publication))).scalar_one()
+    assert pub.external_post_id == "800800800"
+
+
+@pytest.mark.asyncio
+async def test_meta_webhook_reaction_can_change_and_be_removed(async_db: AsyncSession):
+    from modules.facebook_adapter.webhook import _process_meta_feed_events
+
+    await _capture_context(async_db)
+    await async_db.commit()
+
+    async def send(verb: str, reaction_type: str) -> list[Interaction]:
+        value = {
+            "item": "reaction",
+            "verb": verb,
+            "reaction_type": reaction_type,
+            "post_id": "1612864202296619_600600600",
+            "from": {"id": "555", "name": "Rosmery Choque Villca"},
+        }
+        payload = {"object": "page", "entry": [{"id": "1", "time": 1775000000, "changes": [{"field": "feed", "value": value}]}]}
+        assert await _process_meta_feed_events(async_db, payload) == 1
+        return list((await async_db.execute(select(Interaction))).scalars().all())
+
+    assert [r.reaction_type for r in await send("add", "like")] == ["LIKE"]
+    assert [r.reaction_type for r in await send("edit", "love")] == ["LOVE"]
+    assert len((await async_db.execute(select(Verification))).scalars().all()) == 1
+    assert await send("remove", "love") == []
+    assert (await async_db.execute(select(Verification))).scalars().all() == []
+
+
+@pytest.mark.asyncio
+async def test_meta_webhook_names_comment_stored_without_author(async_db: AsyncSession):
+    from modules.facebook_adapter.webhook import _process_meta_feed_events
+
+    _, emp, plat = await _capture_context(async_db)
+    pub = Publication(
+        platform_id=plat.id,
+        external_post_id="1612864202296619_500500500",
+        post_url="https://www.facebook.com/500500500",
+        published_at=datetime.now(UTC),
+        content_text="Post",
+    )
+    async_db.add(pub)
+    await async_db.flush()
+    async_db.add(
+        Interaction(
+            publication_id=pub.id,
+            platform_id=plat.id,
+            interaction_type="COMMENT",
+            external_interaction_id="500500500_333333",
+            external_author_id="anonimo",
+            external_author_name="Usuario Facebook",
+            content_text="Bien",
+            capture_method="POLLING",
+            data_origin_type="CITIZEN_COMMENT_ON_OFFICIAL",
+            captured_at=datetime.now(UTC),
+        )
+    )
+    await async_db.commit()
+    value = {
+        "item": "comment",
+        "verb": "add",
+        "post_id": "1612864202296619_500500500",
+        "comment_id": "500500500_333333",
+        "message": "Bien",
+        "from": {"id": "555", "name": "Rosmery Choque Villca"},
+    }
+    await _process_meta_feed_events(
+        async_db, {"object": "page", "entry": [{"id": "1", "changes": [{"field": "feed", "value": value}]}]}
+    )
+    row = (await async_db.execute(select(Interaction))).scalar_one()
+    assert row.external_author_name == "Rosmery Choque Villca"
+    assert (await async_db.execute(select(Verification))).scalar_one().employee_id == emp.employee_id
+
+
+@pytest.mark.asyncio
+async def test_auto_capture_account_shared_by_two_people_uses_the_name(async_db: AsyncSession):
+    """Si dos fichas tienen la misma cuenta de Facebook, la reacción no se asigna a la persona equivocada."""
+    user, emp, plat = await _capture_context(async_db)
+    other = Employee(
+        employee_id="GAMEA-414141",
+        document_number_encrypted="enc",
+        document_hash="hash_414141",
+        first_name="Sergio",
+        last_name="Poma Tarqui",
+        organizational_unit_id=emp.organizational_unit_id,
+        status=EmployeeStatus.ACTIVE.value,
+    )
+    async_db.add(other)
+    await async_db.flush()
+    for owner in (emp, other):
+        async_db.add(
+            SocialAccount(
+                employee_id=owner.employee_id,
+                platform_id=plat.id,
+                current_username="rosmery.choquevillca",
+                profile_url="https://www.facebook.com/rosmery.choquevillca",
+                binding_status=BindingStatus.ACTIVE.value,
+            )
+        )
+    await async_db.commit()
+    res = await MonitoringHubService.auto_capture_post(
+        async_db,
+        AutoCapturePostRequest(
+            post_url="https://www.facebook.com/ElAlto/posts/400400400",
+            reactions=[
+                AutoCapturedReactionItem(
+                    author_name="Rosmery Choque Villca",
+                    profile_url="https://www.facebook.com/rosmery.choquevillca",
+                    reaction_type="LIKE",
+                )
+            ],
+        ),
+        user,
+    )
+    assert [m.employee_id for m in res.matched_employees] == [emp.employee_id]

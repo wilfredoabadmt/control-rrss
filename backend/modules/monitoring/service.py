@@ -3401,6 +3401,12 @@ class MonitoringHubService:
         social_accounts = list((await db.execute(stmt_sa)).scalars().all())
 
         emp_by_handle: dict[str, Employee] = {}
+        shared_handles: set[str] = set()
+
+        def _register(key: str, owner: Employee) -> None:
+            if emp_by_handle.setdefault(key, owner) is not owner:
+                shared_handles.add(key)
+
         for sa in social_accounts:
             if not sa.employee_id or sa.employee_id not in emp_by_id:
                 continue
@@ -3411,14 +3417,17 @@ class MonitoringHubService:
                 raw_u = raw_val.lstrip("@").strip().lower()
                 pure_u = re.sub(r"[^a-z0-9]", "", raw_u)
                 if pure_u and len(pure_u) >= 4:
-                    emp_by_handle[pure_u] = emp
+                    _register(pure_u, emp)
                 h = extract_social_handle(raw_val).lower()
                 h_pure = re.sub(r"[^a-z0-9]", "", h)
                 if h_pure and len(h_pure) >= 4:
-                    emp_by_handle[h_pure] = emp
+                    _register(h_pure, emp)
                 h_norm = normalize_name(h)
                 if h_norm:
-                    emp_by_handle[h_norm] = emp
+                    _register(h_norm, emp)
+        # Una misma cuenta registrada en dos fichas no identifica a nadie: decide el nombre
+        for key in shared_handles:
+            del emp_by_handle[key]
         return employees, emp_by_id, emp_by_handle
 
     @staticmethod
@@ -3533,6 +3542,10 @@ class MonitoringHubService:
                 db.add(interaction)
                 await db.flush()
             else:
+                # Sin tipo identificado no se pisa el que ya estaba registrado
+                if not (cand_reaction or "").strip() and interaction.reaction_type:
+                    react_val = interaction.reaction_type
+                    payload_dict["reaction_type"] = react_val
                 interaction.reaction_type = react_val
                 interaction.interaction_type = "LIKE"
                 interaction.raw_payload_ref = _safe_raw_payload_ref(payload_dict)
@@ -4068,6 +4081,7 @@ class MonitoringHubService:
                     title=req.post_title,
                 ),
                 current_user=current_user,
+                external_post_id=req.external_post_id,
             )
 
         if not pub:
@@ -4082,7 +4096,7 @@ class MonitoringHubService:
 
         if req.reactions:
             reaction_candidates = [
-                (r.author_name.strip(), (r.reaction_type or "LIKE").upper().strip(), (r.profile_url or "").strip())
+                (r.author_name.strip(), (r.reaction_type or "").upper().strip(), (r.profile_url or "").strip())
                 for r in req.reactions
                 if r.author_name and r.author_name.strip()
             ]
@@ -4106,6 +4120,19 @@ class MonitoringHubService:
             seen_comment_emp_ids: set[str] = set()
             seen_citizen_hashes: set[str] = set()
             emp_interactions_by_id: dict[str, Interaction] = {}
+
+            # La API de Meta entrega casi todos los comentarios sin autor. La extensión lee el
+            # mismo comentario con su nombre: se completa el registro en vez de duplicarlo.
+            stored_by_comment_id: dict[str, Interaction] = {}
+            if any(c.external_comment_id for c in req.comments):
+                stmt_stored = select(Interaction).where(
+                    Interaction.publication_id == pub.id,
+                    Interaction.interaction_type.in_(["COMMENT", "REPLY"]),
+                )
+                for row in (await db.execute(stmt_stored)).scalars().all():
+                    ext_id = row.external_interaction_id or ""
+                    if re.fullmatch(r"\d+_\d+", ext_id):
+                        stored_by_comment_id[ext_id.rsplit("_", 1)[-1]] = row
 
             for c in req.comments:
                 clean_author = (c.author_name or "").strip()[:250]
@@ -4149,13 +4176,18 @@ class MonitoringHubService:
                         match_reason = match_res.reason
                         match_score = match_res.score
 
+                stored = stored_by_comment_id.get(c.external_comment_id or "")
+
                 if matched_emp:
                     emp_ci = matched_emp.employee_id
                     emp_full = f"{matched_emp.first_name} {matched_emp.last_name}".strip()
                     dept_name = matched_emp.organizational_unit.name if matched_emp.organizational_unit else "Sin Dirección"
                     ext_int_id = f"batch_comm_{pub.id}_{emp_ci}"[:100]
 
-                    interaction = emp_interactions_by_id.get(emp_ci)
+                    interaction = stored or emp_interactions_by_id.get(emp_ci)
+                    if stored:
+                        stored.external_author_id = emp_ci[:100]
+                        stored.data_origin_type = DataOriginType.EMPLOYEE_INTERACTION_OFFICIAL.value
                     if not interaction:
                         stmt_int = select(Interaction).where(
                             Interaction.publication_id == pub.id,
@@ -4250,14 +4282,19 @@ class MonitoringHubService:
                     hash_str = f"{clean_author.lower()}_{comment_body.lower()}"
                     hash_key = hashlib.md5(hash_str.encode("utf-8")).hexdigest()[:16]
                     ext_cit_id = f"batch_cit_{pub.id}_{hash_key}"[:100]
-                    cit_int = (
-                        await db.execute(
-                            select(Interaction).where(
-                                Interaction.publication_id == pub.id,
-                                Interaction.external_interaction_id == ext_cit_id,
+                    if stored:
+                        if (stored.external_author_name or "Usuario Facebook") == "Usuario Facebook":
+                            stored.external_author_name = clean_author
+                        cit_int = stored
+                    else:
+                        cit_int = (
+                            await db.execute(
+                                select(Interaction).where(
+                                    Interaction.publication_id == pub.id,
+                                    Interaction.external_interaction_id == ext_cit_id,
+                                )
                             )
-                        )
-                    ).scalars().first()
+                        ).scalars().first()
                     if not cit_int:
                         cit_int = Interaction(
                             publication_id=pub.id,

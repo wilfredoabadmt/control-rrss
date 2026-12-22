@@ -75,6 +75,63 @@ class PublicationService:
         return None
 
     @staticmethod
+    async def find_by_post_link(
+        db: AsyncSession,
+        platform_id: uuid.UUID,
+        post_url: str | None,
+        external_post_id: str | None = None,
+    ) -> Publication | None:
+        """
+        Busca la publicación por cualquiera de los números que la identifican.
+
+        Un mismo reel tiene dos: el del video (en su dirección) y el del post (en la API de
+        Meta). Compara ambos contra el id y contra la dirección guardados. Si ya está
+        registrada más de una vez, elige la que reúne más actividad verificada.
+        """
+        from modules.interactions.models import Interaction
+        from modules.verification.models import Verification
+
+        media_re = r"(?:/(?:posts|videos|reel|reels|photos|permalink|video)/(?:[^/?#]+/)*?|[?&](?:story_fbid|fbid|v)=)([0-9]{6,})"
+        wanted = set(re.findall(media_re, post_url or ""))
+        if external_post_id:
+            wanted.add(PublicationService.canonical_post_key(external_post_id))
+        wanted.discard("")
+        if not wanted:
+            return None
+
+        rows = (
+            await db.execute(
+                select(Publication.id, Publication.external_post_id, Publication.post_url).where(
+                    Publication.platform_id == platform_id
+                )
+            )
+        ).all()
+        ids = [
+            pub_id
+            for pub_id, ext, url in rows
+            if PublicationService.canonical_post_key(ext) in wanted or wanted & set(re.findall(media_re, url or ""))
+        ]
+        if not ids:
+            return None
+        if len(ids) > 1:
+            verified = dict(
+                (
+                    await db.execute(
+                        select(Interaction.publication_id, func.count(Verification.id))
+                        .join(Verification, Verification.interaction_id == Interaction.id)
+                        .where(Interaction.publication_id.in_(ids))
+                        .group_by(Interaction.publication_id)
+                    )
+                ).all()
+            )
+            ids.sort(key=lambda pub_id: (-verified.get(pub_id, 0), str(pub_id)))
+        return (
+            await db.execute(
+                select(Publication).where(Publication.id == ids[0]).options(selectinload(Publication.platform))
+            )
+        ).scalar_one()
+
+    @staticmethod
     async def create_publication(
         db: AsyncSession,
         pub_in: PublicationCreate,
@@ -260,6 +317,7 @@ class PublicationService:
         db: AsyncSession,
         req: ImportPostFromUrlRequest,
         current_user: User,
+        external_post_id: str | None = None,
     ) -> Publication:
         """
         Extrae automáticamente el ID del post desde una URL de Facebook o TikTok y lo registra en monitoreo.
@@ -271,11 +329,19 @@ class PublicationService:
         elif "facebook.com" in raw_url.lower() or "fb.watch" in raw_url.lower():
             platform_name = "FACEBOOK"
 
+        platform_row = (
+            await db.execute(select(SocialPlatform).where(SocialPlatform.name == platform_name))
+        ).scalar_one_or_none()
+        if platform_row:
+            known = await PublicationService.find_by_post_link(db, platform_row.id, raw_url, external_post_id)
+            if known:
+                return known
+
         # Extraer ID mediante regex avanzado
-        extracted_id = ""
+        extracted_id = external_post_id or ""
         # 1. Facebook share shortlinks: /share/p/1TnXUstXs3/ o /share/v/xyz/ o /share/r/xyz/ o /share/xyz/
         m_fb_share = re.search(r"/share/(?:[pvr]/)?([a-zA-Z0-9_-]+)", raw_url)
-        if m_fb_share:
+        if m_fb_share and not extracted_id:
             extracted_id = f"fb_share_{m_fb_share.group(1)}"
 
         # 2. Facebook: posts/pfbid... o posts/123456789 o videos/123 o reel/123

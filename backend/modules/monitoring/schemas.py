@@ -334,18 +334,26 @@ class ConnectorsDiagnosticResponse(BaseModel):
 class AutoCapturedReactionItem(BaseModel):
     author_name: str = Field(..., min_length=1, max_length=250)
     profile_url: str | None = Field(default=None, max_length=500)
-    reaction_type: str = Field(default="LIKE", max_length=30)
+    reaction_type: str | None = Field(
+        default="LIKE", max_length=30, description="Vacío si la extensión no pudo identificar el tipo de reacción"
+    )
 
 
 class AutoCapturedCommentItem(BaseModel):
     author_name: str = Field(..., min_length=1, max_length=250)
     profile_url: str | None = Field(default=None, max_length=500)
     comment_text: str = Field(default="", max_length=4000)
+    external_comment_id: str | None = Field(
+        default=None, max_length=60, pattern=r"^\d+$", description="ID del comentario en la red social"
+    )
 
 
 class AutoCapturePostRequest(BaseModel):
     publication_id: uuid.UUID | None = Field(default=None, description="UUID de publicación existente (opcional si se envía post_url)")
     post_url: str | None = Field(default=None, max_length=500, description="URL pública del post en Facebook o TikTok")
+    external_post_id: str | None = Field(
+        default=None, max_length=60, pattern=r"^\d+$", description="ID numérico del post leído de la página"
+    )
     post_title: str | None = Field(default=None, max_length=500, description="Título o texto de contexto del post")
     platform: str = Field(default="FACEBOOK", description="FACEBOOK o TIKTOK")
     reactions: list[AutoCapturedReactionItem] = Field(default_factory=list)

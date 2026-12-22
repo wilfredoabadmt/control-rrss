@@ -18,8 +18,6 @@ window.__gameaCapturePostData = async function () {
 
   const reactions = [];
   const comments = [];
-  const seenReact = new Set();
-  const seenReactNames = new Set();
   const seenComm = new Set();
 
   const diagnostic = {
@@ -38,11 +36,81 @@ window.__gameaCapturePostData = async function () {
     reactionCandidates: 0,
     commentBlocks: 0,
     commentBlocksWithAuthor: 0,
+    reactionTotal: 0,
+    reactionTypeUnknown: 0,
+    reactionTabs: 0,
+    commentTotal: 0,
+    commentExpandClicks: 0,
+    commentsOtherPosts: 0,
+    pageHidden: false,
     sampleLinks: [],
   };
 
+  const startedAll = Date.now();
+  const MAX_TOTAL_MS = 6 * 60 * 1000;
+  const timeLeft = () => MAX_TOTAL_MS - (Date.now() - startedAll);
+
+  function reportProgress(message) {
+    if (document.hidden) diagnostic.pageHidden = true;
+    try {
+      chrome.runtime.sendMessage({ type: 'gamea-progress', message }, () => void chrome.runtime.lastError);
+    } catch (_) {}
+  }
+
+  // "1.234", "1,2 mil", "3 K" -> número
+  function parseCount(raw) {
+    const m = String(raw || '').match(/(\d[\d.,]*)\s*(mil|k|mill[oó]n|millones|m)?/i);
+    if (!m) return 0;
+    const unit = (m[2] || '').toLowerCase();
+    if (!unit) return parseInt(m[1].replace(/[.,]/g, ''), 10) || 0;
+    const base = parseFloat(m[1].replace(',', '.')) || 0;
+    return Math.round(base * (unit === 'mil' || unit === 'k' ? 1e3 : 1e6));
+  }
+
+  function isLoginDialog(dlg) {
+    return !!dlg.querySelector('input[type="password"], input[name="pass"], a[href*="/recover/"], a[href*="/login"]');
+  }
+
+  // Enlace de perfil sin parámetros de rastreo (conserva el id numérico).
+  function cleanProfileUrl(url) {
+    if (!url) return '';
+    const u = parseUrl(url);
+    if (!u) return '';
+    const id = u.searchParams.get('id') || u.searchParams.get('mid');
+    const query = /profile\.php$/i.test(u.pathname) && id ? `?id=${id}` : '';
+    return `${u.origin}${u.pathname}${query}`.slice(0, 500);
+  }
+
+  /**
+   * Facebook codifica en cada comentario "comment:<publicación>_<comentario>", el mismo
+   * identificador de la API oficial. Permite saber a qué publicación pertenece y no duplicarlo.
+   */
+  function commentRefFromHref(href) {
+    const u = parseUrl(href);
+    if (!u) return null;
+    const raw = u.searchParams.get('reply_comment_id') || u.searchParams.get('comment_id');
+    if (!raw) return null;
+    if (/^\d{5,}$/.test(raw)) return { postId: '', commentId: raw };
+    try {
+      const m = atob(raw).match(/^comment:(\d{5,})_(\d{5,})$/);
+      if (m) return { postId: m[1], commentId: m[2] };
+    } catch (_) {}
+    return null;
+  }
+
+  function commentRef(root) {
+    let partial = null;
+    for (const a of root.querySelectorAll('a[href*="comment_id="]')) {
+      if (a.closest('[role="article"]') !== root && root.getAttribute('role') === 'article') continue;
+      const ref = commentRefFromHref(a.href);
+      if (ref && ref.postId) return ref;
+      partial = partial || ref;
+    }
+    return partial;
+  }
+
   const ACTION_WORDS =
-    /^(me gusta|me encanta|me importa|me divierte|me asombra|me entristece|me enoja|responder|reply|compartir|share|comentar|comment|enviar|send|seguir|follow|agregar|añadir|ver m[áa]s|see more|ver traducci[oó]n|see translation|view translation|ocultar|hide|editar|edit|eliminar|delete|todos|cerrar|close|like|love|care|haha|wow|sad|angry|más relevante|most relevant|top fan|fan destacado|autor|author|administrador|admin)$/i;
+    /^(me gusta|me encanta|me importa|me divierte|me asombra|me entristece|me enoja|me enfada|responder|reply|compartir|share|comentar|comment|enviar|send|seguir|follow|agregar|añadir|ver m[áa]s|see more|ver traducci[oó]n|see translation|view translation|ocultar|hide|editar|edit|eliminar|delete|todos|cerrar|close|like|love|care|haha|wow|sad|angry|más relevante|most relevant|top fan|fan destacado|autor|author|administrador|admin)$/i;
 
   const TIME_ONLY =
     /^(\d+\s*[smhdw]|\d+\s*(min|minuto|minutos|h|hr|hrs|hora|horas|d|día|días|sem|semana|semanas|mes|meses|año|años)s?|hace \d+.*|\d+\s+(day|days|week|weeks|month|months|year|years|hour|hours|minute|minutes|second|seconds|mo|y|w|d|h|m|s)\s*(ago)?|ayer|yesterday|just now|ahora|now)$/i;
@@ -131,10 +199,10 @@ window.__gameaCapturePostData = async function () {
     if (!path) return false;
     // URLs de perfil relativas comunes en diálogos de reacciones
     // Incluir tanto id como mid (marker ID)
-    if (/^\/(?:profile\.php\?id=|profile\.php\?mid=|profile\?id=|profile\?mid=)/i.test(u.pathname + '?' + u.search)) return true;
+    if (/^\/(?:profile\.php\?id=|profile\.php\?mid=|profile\?id=|profile\?mid=)/i.test(u.pathname + u.search)) return true;
     if (/^\/groups\/[^/]+\/user\/[^/]+/i.test(path)) return true;
     if (
-      /^\/(?:reactions?|hashtag|search|home\.php|login|login\.php|settings|notifications|messages|friends|bookmarks|watch|reels?|stories|story|share|help|policy|policies|privacy|terms|about|groups?|events?|marketplace|gaming|fundraisers?|ads|business|developers|instagram|connect)(?:\/|$)/i.test(
+      /^\/(?:reactions?|hashtag|search|home\.php|login|login\.php|recover|reg|r\.php|settings|notifications|messages|friends|bookmarks|watch|reels?|stories|story|share|help|policy|policies|privacy|terms|about|groups?|events?|marketplace|gaming|fundraisers?|ads|business|developers|instagram|connect)(?:\/|$)/i.test(
         path
       )
     ) {
@@ -153,7 +221,7 @@ window.__gameaCapturePostData = async function () {
     // Para URLs absolutas, extraer pathname + search
     try {
       const urlObj = new URL(href);
-      const pathAndQuery = urlObj.pathname + '?' + urlObj.search;
+      const pathAndQuery = urlObj.pathname + urlObj.search;
       if (/^\/(?:profile\.php\?mid=|profile\.php\?id=|profile\?mid=|profile\?id=|user\?id=|user\/\d+)/i.test(pathAndQuery)) return true;
     } catch (_) {}
     return false;
@@ -177,7 +245,7 @@ window.__gameaCapturePostData = async function () {
       if (absoluteHref.startsWith('https://www.facebook.com/')) {
         try {
           const urlObj = new URL(absoluteHref);
-          const pathAndQuery = urlObj.pathname + '?' + urlObj.search;
+          const pathAndQuery = urlObj.pathname + urlObj.search;
           if (/^\/(?:profile\.php\?mid=|profile\.php\?id=|profile\?mid=|profile\?id=|user\?id=|user\/\d+)/i.test(pathAndQuery)) return true;
         } catch (_) {}
       }
@@ -217,7 +285,7 @@ window.__gameaCapturePostData = async function () {
     if (u && /(facebook\.com|tiktok\.com)$/i.test(u.hostname.replace(/^www\./i, ''))) {
       let path = u.pathname.replace(/\/+$/, '').toLowerCase();
       if (path === '/profile.php') {
-        const id = u.searchParams.get('id');
+        const id = u.searchParams.get('id') || u.searchParams.get('mid');
         if (id) path += `?id=${id}`;
       }
       return `${u.hostname.replace(/^www\./i, '').toLowerCase()}${path}`;
@@ -257,10 +325,10 @@ window.__gameaCapturePostData = async function () {
     if (/\b(me encanta|love)\b/.test(t)) return 'LOVE';
     if (/\b(me importa|care)\b/.test(t)) return 'CARE';
     if (/\b(me divierte|haha|jaja)\b/.test(t)) return 'HAHA';
-    if (/\b(me asombra|wow)\b/.test(t)) return 'WOW';
+    if (/\b(me asombra|me sorprende|wow)\b/.test(t)) return 'WOW';
     if (/\b(me entristece|sad)\b/.test(t)) return 'SAD';
-    if (/\b(me enoja|angry)\b/.test(t)) return 'ANGRY';
-    if (/\b(me gusta|like)\b/.test(t)) return 'LIKE';
+    if (/\b(me enoja|me enfada|angry|anger)\b/.test(t)) return 'ANGRY';
+    if (/\b(me gusta|likes?)\b/.test(t)) return 'LIKE';
     return null;
   }
 
@@ -385,7 +453,7 @@ window.__gameaCapturePostData = async function () {
       }
       if (node.getAttribute && node.getAttribute('role') === 'listitem') break;
     }
-    return foundLike || 'LIKE';
+    return foundLike;
   }
 
   // ---------------------------------------------------------------------------
@@ -560,6 +628,7 @@ window.__gameaCapturePostData = async function () {
   function isReactionDialog(dlg) {
     if (!dlg) return false;
     if (!isVisible(dlg)) return false;
+    if (isLoginDialog(dlg)) return false;
     if (isExcludedSurface(dlg)) return false;
     const label = cleanText(dlg.getAttribute('aria-label') || '');
     const articles = dlg.querySelectorAll('[role="article"]').length;
@@ -719,53 +788,96 @@ window.__gameaCapturePostData = async function () {
     const ids = new Set();
     const u = parseUrl(window.location.href);
     if (!u) return ids;
-    for (const key of ['story_fbid', 'fbid', 'v', 'id']) {
+    for (const key of ['story_fbid', 'fbid', 'v']) {
       const val = u.searchParams.get(key);
-      if (val && /^\d{4,}$/.test(val)) ids.add(val);
+      if (val && /^(\d{4,}|pfbid\w+)$/.test(val)) ids.add(val);
     }
-    const m = u.pathname.match(/\/(?:posts|videos|reels?|photos?)\/([^/?#]+)/i);
-    if (m && m[1] && m[1].length >= 4) ids.add(m[1]);
+    const m = u.pathname.match(/\/(?:posts|videos|reels?|photos?|permalink)\/(?:[^/]+\/)*?(\d{5,}|pfbid\w+)(?:\/|$)/i);
+    if (m) ids.add(m[1]);
     return ids;
   }
 
+  function isSinglePostPage() {
+    return getCurrentPostIds().size > 0 || /\/share\/|^\/(?:watch|permalink\.php|story\.php)/i.test(location.pathname);
+  }
+
+  let cachedScope = null;
+
   function getTargetPostScope() {
+    if (cachedScope && (!cachedScope.root || cachedScope.root.isConnected)) return cachedScope;
+    cachedScope = findTargetPostScope();
+    return cachedScope;
+  }
+
+  function findTargetPostScope() {
     const dialogs = Array.from(document.querySelectorAll('[role="dialog"]')).filter(isVisible);
     for (let i = dialogs.length - 1; i >= 0; i--) {
       const dlg = dialogs[i];
-      if (isExcludedSurface(dlg)) continue;
+      if (isLoginDialog(dlg)) continue;
       if (dialogHasReactionHeading(dlg)) continue;
-      if (dlg.querySelector('[role="article"]') || dlg.querySelector('[contenteditable="true"]')) {
+      if (dlg.querySelector('[role="article"]') || (dlg.querySelector('[contenteditable="true"]') && !isExcludedSurface(dlg))) {
         return { root: dlg, via: 'modal' };
       }
     }
 
+    // Solo publicaciones completas: ni comentarios ni publicaciones compartidas dentro de otra.
     const articles = Array.from(document.querySelectorAll('[role="article"]')).filter(
-      (a) => isVisible(a) && !isCommentArticle(a) && !isExcludedSurface(a)
+      (a) => isVisible(a) && !isCommentArticle(a) && !a.parentElement.closest('[role="article"]')
     );
-    const ids = getCurrentPostIds();
-    if (ids.size > 0) {
-      const idList = Array.from(ids);
-      const match = articles.find((a) => {
-        const hrefs = Array.from(a.querySelectorAll('a[href]')).map((x) => x.href || '');
-        if (hrefs.some((h) => idList.some((id) => h.includes(id)))) return true;
-        const html = a.innerHTML || '';
-        return idList.some((id) => id.length >= 5 && html.includes(id));
-      });
+    const idList = Array.from(getCurrentPostIds());
+    if (idList.length > 0) {
+      const match = articles.find((a) =>
+        Array.from(a.querySelectorAll('a[href]')).some((x) => {
+          const href = x.href || '';
+          if (idList.some((id) => href.includes(id))) return true;
+          const ref = commentRefFromHref(href);
+          return !!(ref && ref.postId && idList.includes(ref.postId));
+        })
+      );
       if (match) return { root: match, via: 'url-article' };
     }
 
-    if (articles.length > 0) {
-      const sorted = articles.slice().sort((a, b) => {
-        const ra = a.getBoundingClientRect();
-        const rb = b.getBoundingClientRect();
-        const va = ra.bottom > 0 && ra.top < window.innerHeight ? 0 : 1;
-        const vb = rb.bottom > 0 && rb.top < window.innerHeight ? 0 : 1;
-        if (va !== vb) return va - vb;
-        return Math.abs(ra.top) - Math.abs(rb.top);
-      });
-      return { root: sorted[0], via: 'feed-first' };
+    // Reels y videos: la página muestra una sola publicación sin role="article" propio.
+    if (/\/(?:reels?|videos)\/|^\/watch/i.test(location.pathname)) return { root: null, via: 'document' };
+
+    // Página de una publicación: la primera es la abierta; debajo Facebook añade otras.
+    if (isSinglePostPage() && articles.length > 0) return { root: articles[0], via: 'permalink-first' };
+    return { root: null, via: articles.length > 0 ? 'feed' : 'document' };
+  }
+
+  /** Identificador numérico de la publicación abierta (el que usa la API oficial). */
+  function resolvePostId() {
+    for (const id of getCurrentPostIds()) if (/^\d+$/.test(id)) return id;
+    const root = getTargetPostScope().root || document;
+    for (const a of root.querySelectorAll('a[href*="comment_id="]')) {
+      const ref = commentRefFromHref(a.href);
+      if (ref && ref.postId) return ref.postId;
     }
-    return { root: null, via: 'document' };
+    return '';
+  }
+
+  /** Totales que muestra Facebook, para comparar con lo capturado. */
+  function readVisibleTotals() {
+    const root = getTargetPostScope().root || document;
+    const byType = {};
+    for (const el of root.querySelectorAll('[aria-label]')) {
+      const label = cleanText(el.getAttribute('aria-label'));
+      if (label.length > 60 || isInsideCommentBlock(el)) continue;
+      let m = label.match(/^(.+?):\s*(\d[\d.,]*\s*(?:mil|k|m)?)\s*(?:personas?|people|person)$/i);
+      const type = m && matchReactionType(m[1]);
+      if (type) byType[type] = Math.max(byType[type] || 0, parseCount(m[2]));
+      m = label.match(/^(?:me gusta|like),\s*(\d[\d.,]*\s*(?:mil|k|m)?)\s*(?:reacciones|reactions?)/i);
+      if (m) diagnostic.reactionTotal = Math.max(diagnostic.reactionTotal, parseCount(m[1]));
+      m = label.match(/(\d[\d.,]*\s*(?:mil|k|m)?)\s*(?:comentarios?|comments?)$/i);
+      if (m) diagnostic.commentTotal = Math.max(diagnostic.commentTotal, parseCount(m[1]));
+    }
+    for (const el of root.querySelectorAll('[role="button"], button')) {
+      if (isInsideCommentBlock(el)) continue;
+      const m = cleanText(el.innerText).match(/^(\d[\d.,]*\s*(?:mil|k|m)?)\s*(?:comentarios?|comments?)$/i);
+      if (m) diagnostic.commentTotal = Math.max(diagnostic.commentTotal, parseCount(m[1]));
+    }
+    const sum = Object.values(byType).reduce((a, b) => a + b, 0);
+    diagnostic.reactionTotal = Math.max(diagnostic.reactionTotal, sum);
   }
 
   function hasReactionContextNearby(target) {
@@ -812,7 +924,7 @@ window.__gameaCapturePostData = async function () {
     diagnostic.reactionScope = scope.via;
     const searchRoot = scope.root || document;
     const reactionAction =
-      /^(me gusta|like|me encanta|love|me importa|care|me divierte|haha|me asombra|wow|me entristece|sad|me enoja|angry)(\b|:|\s*\(|\s*\d)/i;
+      /^(me gusta|like|me encanta|love|me importa|care|me divierte|haha|me asombra|wow|me entristece|sad|me enoja|me enfada|angry)(\b|:|\s*\(|\s*\d)/i;
     const countOnly = /^\d[\d.,\s]*(?:mil|millones?|k|m|b)?$/i;
     const actionStart = /^(reaccionar|react|comentar|comment|compartir|share|enviar|send)\b/i;
 
@@ -835,7 +947,7 @@ window.__gameaCapturePostData = async function () {
         const href = anchor.getAttribute('href') || '';
         const u = parseUrl(href);
         // Si es un enlace de Facebook o TikTok, no filtrar por palabras "reaccion"
-        if (u && (isFacebookHost(u) || url.hostname.includes('tiktok.com'))) {
+        if (u && (isFacebookHost(u) || /(^|\.)tiktok\.com$/i.test(u.hostname))) {
           // Continuar con el procesamiento
         } else if (!/(reaccion|reaction)/i.test(href)) {
           return;
@@ -1022,7 +1134,14 @@ window.__gameaCapturePostData = async function () {
     }
 
     scored.sort((a, b) => b.score - a.score);
-    return scored.slice(0, 8).map((item) => item.el);
+    const found = scored.slice(0, 8).map((item) => item.el);
+    for (const el of searchRoot.querySelectorAll('[role="button"][aria-label]')) {
+      const label = cleanText(el.getAttribute('aria-label'));
+      if (!/^[^:]{2,25}:\s*\d[\d.,]*\s*(mil|k|m)?\s*(personas?|people|person)$/i.test(label)) continue;
+      if (!matchReactionType(label) || !isVisible(el) || isInsideCommentBlock(el)) continue;
+      if (!found.includes(el)) found.push(el);
+    }
+    return found.slice(0, 10);
   }
 
   function clickElement(el) {
@@ -1089,6 +1208,8 @@ window.__gameaCapturePostData = async function () {
             newVisibleDialogs.find(
               (dlg) =>
                 !isExcludedSurface(dlg) &&
+                !isLoginDialog(dlg) &&
+                (countProfileLinks(dlg) > 0 || dlg.querySelector('[role="tab"]')) &&
                 !hasCommentInput(dlg) &&
                 !hasReplyButton(dlg) &&
                 dlg.querySelectorAll('[role="article"]').length === 0
@@ -1097,6 +1218,7 @@ window.__gameaCapturePostData = async function () {
         const newReactionDialog = newVisibleDialogs.find(
           (dlg) =>
             !isExcludedSurface(dlg) &&
+            !isLoginDialog(dlg) &&
             (isReactionDialog(dlg) ||
               (countProfileLinks(dlg) > 0 &&
                 dlg.querySelectorAll('[role="article"]').length === 0 &&
@@ -1118,31 +1240,41 @@ window.__gameaCapturePostData = async function () {
     return [];
   }
 
+  // Pestaña de tipo abierta en ese momento ("Me encanta", "Me divierte"...): dato seguro.
+  let forcedReactionType = null;
+  const reactionByKey = new Map();
+  const reactionByName = new Map();
+
   function addReaction(name, url, reactionType) {
     const cleaned = cleanPersonName(name);
     if (!cleaned) return false;
     if (isNoiseText(cleaned) || isMetadataText(cleaned)) return false;
 
-    const profileUrl = url ? String(url).slice(0, 500) : '';
+    const profileUrl = url ? cleanProfileUrl(url) : '';
     const nameKey = cleaned.toLowerCase();
     const key = profileUrl ? profileKey(profileUrl, cleaned) : `name:${nameKey}`;
-    if (seenReact.has(key)) return false;
-    if (!profileUrl && seenReactNames.has(nameKey)) return false;
+    const type = forcedReactionType || reactionType || null;
 
-    seenReact.add(key);
-    seenReactNames.add(nameKey);
+    const known = reactionByKey.get(key) || ((forcedReactionType || !profileUrl) && reactionByName.get(nameKey));
+    if (known) {
+      if (forcedReactionType || (!known.reaction_type && type)) known.reaction_type = type;
+      return false;
+    }
+
     diagnostic.reactionCandidates += 1;
     if (reactions.length < 5) addSampleLink(cleaned, profileUrl);
-
-    reactions.push({
+    const item = {
       author_name: cleaned.slice(0, 250),
       profile_url: profileUrl || null,
-      reaction_type: reactionType || 'LIKE',
-    });
+      reaction_type: type,
+    };
+    reactionByKey.set(key, item);
+    if (!reactionByName.has(nameKey)) reactionByName.set(nameKey, item);
+    reactions.push(item);
     return true;
   }
 
-  const seenReactionElemSignature = new WeakMap();
+  let seenReactionElemSignature = new WeakMap();
 
   function elementSignature(el) {
     return `${el.href || (el.getAttribute && el.getAttribute('href')) || ''}|${cleanText(
@@ -1226,28 +1358,6 @@ window.__gameaCapturePostData = async function () {
       if (nameFromText) {
         addReaction(nameFromText, '', inferReactionFromRow(row));
         continue;
-      }
-
-      // Último recurso: buscar enlaces de perfil en el contenedor padre
-      // pero excluir los que ya fueron procesados como parte de otra fila
-      const container = row.closest('[role="dialog"], [role="feed"], main, body, [role="article"], [role="list"]');
-      if (container) {
-        const containerProfileLinks = Array.from(container.querySelectorAll('a[href]')).filter((a) => {
-          const href = a.href || '';
-          return isFacebookProfileUrl(href) || isRelativeProfileLink(a);
-        });
-        // Buscar un enlace de perfil que no esté ya procesado
-        for (const link of containerProfileLinks) {
-          const sig = elementSignature(link);
-          if (seenReactionElemSignature.get(link) === sig) continue;
-          seenReactionElemSignature.set(link, sig);
-          const name = chooseNameText(link);
-          if (name) {
-            const url = link.href || link.getAttribute('href') || '';
-            addReaction(name, url, inferReactionFromRow(row));
-            break; // Solo procesar un enlace por fila
-          }
-        }
       }
     }
   }
@@ -1424,63 +1534,90 @@ window.__gameaCapturePostData = async function () {
     collectAll();
   }
 
-  function collectReactionSummaryFallback() {
-    if (reactions.length > 0) return;
-    const candidates = new Set();
+  const REACTION_ORDER = ['LOVE', 'CARE', 'HAHA', 'WOW', 'SAD', 'ANGRY', 'LIKE'];
 
-    // Buscar elementos con texto de reacciones que contengan nombres
-    document.querySelectorAll('div, span, [role="listitem"]').forEach((el) => {
-      if (!isVisible(el)) return;
-      if (isExcludedSurface(el)) return;
-      if (isInsideCommentBlock(el)) return;
-      const text = cleanText(el.textContent || '');
-      if (!text || text.length > 260) return;
-
-      // Detectar texto de reacciones
-      if (!/(les gusta esto|like this|reaccion[oó]|reacted|reaccionaron|\d[\d.,\s]*(?:mil|millones?|k|m|b)?\s*personas?|people (\d+ )?(who )?liked)/i.test(text)) return;
-
-      // Buscar enlaces de perfil dentro del elemento o su contenedor
-      const container = el.closest('[role="dialog"], [role="feed"], main, body, [role="article"]') || document;
-      const profileLinksInContainer = Array.from(container.querySelectorAll('a[href]')).filter((a) => {
-        const href = a.href || '';
-        return isFacebookProfileUrl(href) || isRelativeProfileLink(a);
-      });
-      if (profileLinksInContainer.length === 0) return;
-
-      candidates.add(el);
+  function tabReactionType(tab) {
+    const labels = [tab.getAttribute('aria-label'), tab.getAttribute('title'), tab.innerText];
+    tab.querySelectorAll('[aria-label], img[alt], [title], svg title').forEach((n) => {
+      labels.push(n.getAttribute('aria-label'), n.getAttribute('alt'), n.getAttribute('title'));
+      if (n.tagName.toLowerCase() === 'title') labels.push(n.textContent);
     });
+    const text = cleanText(labels.filter(Boolean).join(' '));
+    if (/^(todas?|todos|all)\b/i.test(text)) return 'ALL';
+    return matchReactionType(text);
+  }
 
-    // También buscar por contenedores con múltiples enlaces de perfil
-    document.querySelectorAll('[role="dialog"], [role="feed"]').forEach((el) => {
-      if (!isVisible(el)) return;
-      if (isExcludedSurface(el)) return;
-      if (isInsideCommentBlock(el)) return;
-      if (isInsideCommentBlock(el)) return;
-
-      const profileLinks = Array.from(el.querySelectorAll('a[href]')).filter((a) => {
-          const href = a.href || '';
-          return isFacebookProfileUrl(href) || isRelativeProfileLink(a);
-        });
-      if (profileLinks.length > 0 && el.querySelectorAll('[role="listitem"], [role="article"]').length > 0) {
-        candidates.add(el);
-      }
-    });
-
-    const sorted = Array.from(candidates).sort(
-      (a, b) => (a.textContent || '').length - (b.textContent || '').length
-    );
-    for (const el of sorted.slice(0, 20)) {
-      collectReactionsFromRoot(el);
-      if (reactions.length > 0) break;
+  function reactionTabs(root) {
+    const map = new Map();
+    const scope = root.closest('[role="dialog"]') || root;
+    const items = [...scope.querySelectorAll('[role="tab"]')];
+    items.push(...document.querySelectorAll('[role="menuitemradio"], [role="menu"] [role="menuitem"]'));
+    for (const tab of items) {
+      if (!isVisible(tab)) continue;
+      const type = tabReactionType(tab);
+      if (type && !map.has(type)) map.set(type, tab);
     }
+    return map;
+  }
 
-    // Último recurso: buscar directamente en role="listitem" del documento
-    if (reactions.length === 0) {
-      for (const row of document.querySelectorAll('[role="listitem"]')) {
-        if (!isVisible(row)) continue;
-        if (isExcludedSurface(row)) continue;
-        collectReactionsFromRoot(row);
-        if (reactions.length > 0) break;
+  function moreTab(root) {
+    const scope = root.closest('[role="dialog"]') || root;
+    return [...scope.querySelectorAll('[role="tab"], [role="button"][aria-haspopup]')].find((el) =>
+      /^(m[áa]s|more)$/i.test(cleanText(el.innerText || el.getAttribute('aria-label')))
+    );
+  }
+
+  /** Recorre "Todas" y luego cada tipo, para saber con certeza qué reacción puso cada persona. */
+  async function collectReactionsByType(roots) {
+    const root = roots[0];
+    let tabs = reactionTabs(root);
+    const all = tabs.get('ALL');
+    if (all) {
+      diagnostic.reactionTotal = Math.max(diagnostic.reactionTotal, parseCount(all.innerText));
+      if (all.getAttribute('aria-selected') !== 'true') {
+        clickElement(all);
+        await sleep(900);
+      }
+    }
+    await collectReactionsFromRoots(roots);
+
+    const more = moreTab(root);
+    for (const type of REACTION_ORDER) {
+      if (timeLeft() < 60000) break;
+      let tab = reactionTabs(root).get(type);
+      if (!tab && more) {
+        clickElement(more);
+        await sleep(500);
+        tab = reactionTabs(root).get(type);
+      }
+      if (!tab) continue;
+      diagnostic.reactionTabs += 1;
+      reportProgress(`Identificando tipo de reacción (${type})...`);
+      clickElement(tab);
+      await sleep(1000);
+      const now = reactionTabs(root).get(type);
+      // Si la pestaña no quedó activa no se puede afirmar el tipo.
+      if (now && now.getAttribute('aria-selected') === 'false') continue;
+      seenReactionElemSignature = new WeakMap();
+      forcedReactionType = type;
+      try {
+        await collectReactionsFromRoots(roots);
+      } finally {
+        forcedReactionType = null;
+      }
+    }
+  }
+
+  async function closeReactionDialog(roots) {
+    for (const root of roots) {
+      const dlg = root.closest('[role="dialog"]');
+      if (!dlg || !dlg.isConnected) continue;
+      const btn = [...dlg.querySelectorAll('[aria-label]')].find((el) =>
+        /^(cerrar|close)$/i.test(cleanText(el.getAttribute('aria-label')))
+      );
+      if (btn) {
+        clickElement(btn);
+        await sleep(500);
       }
     }
   }
@@ -1544,10 +1681,8 @@ window.__gameaCapturePostData = async function () {
         roots.add(art);
         return;
       }
-      const hasReply = Array.from(art.querySelectorAll('[role="button"], button')).some(
-        isReplyButton
-      );
-      if (hasReply) roots.add(art);
+      // La publicación contiene los botones "Responder" de sus comentarios, pero no es uno.
+      if (isCommentArticle(art)) roots.add(art);
     });
 
     document.querySelectorAll('[aria-label]').forEach((el) => {
@@ -1643,10 +1778,15 @@ window.__gameaCapturePostData = async function () {
     return commentText.slice(0, 4000);
   }
 
+  const commentScopeRoot = () => getTargetPostScope().root || document;
+  let targetPostId = '';
+
   function collectComments() {
     let blocks = 0;
     let withAuthor = 0;
-    const roots = buildCommentRoots();
+    const scopeRoot = commentScopeRoot();
+    const isReelOrVideo = getTargetPostScope().via === 'document';
+    const roots = buildCommentRoots().filter((r) => scopeRoot === document || scopeRoot.contains(r));
 
     for (const root of roots) {
       if (!isVisible(root)) continue;
@@ -1657,6 +1797,18 @@ window.__gameaCapturePostData = async function () {
       );
       if (!commentLabel && !hasReply) continue;
 
+      const ref = commentRef(root);
+      if (ref && ref.postId) {
+        if (!targetPostId && isReelOrVideo) targetPostId = ref.postId;
+        if (targetPostId && ref.postId !== targetPostId) {
+          if (!seenComm.has(`otro:${ref.commentId}`)) {
+            seenComm.add(`otro:${ref.commentId}`);
+            diagnostic.commentsOtherPosts += 1;
+          }
+          continue;
+        }
+      }
+
       blocks += 1;
       let author = pickAuthorLink(root);
       if (!author && commentLabel) author = authorFromLabel(label);
@@ -1664,19 +1816,106 @@ window.__gameaCapturePostData = async function () {
       withAuthor += 1;
 
       const text = extractCommentText(root, author);
-      if (!text) continue;
+      if (!text && !(ref && ref.commentId)) continue;
 
-      const key = `${author.name.toLowerCase()}|${text.slice(0, 160)}`;
+      const key = ref && ref.commentId ? `id:${ref.commentId}` : `${author.name.toLowerCase()}|${text.slice(0, 160)}`;
       if (seenComm.has(key)) continue;
       seenComm.add(key);
       comments.push({
         author_name: author.name,
-        profile_url: author.url,
-        comment_text: text,
+        profile_url: cleanProfileUrl(author.url),
+        // Un sticker o foto no tiene texto: se registra como tal, sin inventar contenido.
+        comment_text: text || '(Sticker, foto o GIF)',
+        external_comment_id: ref ? ref.commentId : null,
       });
     }
 
     return { blocks, withAuthor };
+  }
+
+  const EXPAND_COMMENTS =
+    /^(?:(?:ver|mostrar|cargar|view|show|load|see)\s+(?:(?:las?|los?|all|the)\s+)?(?:(?:\d[\d.,]*|otras?|otros?|m[áa]s|more|previous|todas?|todos?)\s+){0,3}(?:comentarios?|respuestas?|comments?|repl(?:y|ies))(?:\s+(?:m[áa]s|anteriores|more))?|\d[\d.,]*\s+(?:respuestas?|repl(?:y|ies)))$/i;
+
+  function visibleButtons(root) {
+    return Array.from(root.querySelectorAll('[role="button"], button')).filter(isVisible);
+  }
+
+  async function showAllCommentsOrder() {
+    const sort = visibleButtons(commentScopeRoot()).find((b) =>
+      /^(m[áa]s relevantes?|m[áa]s pertinentes|comentarios destacados|most relevant|top comments|m[áa]s recientes|newest)$/i.test(
+        cleanText(b.innerText)
+      )
+    );
+    if (!sort) return;
+    clickElement(sort);
+    await sleep(700);
+    const option = Array.from(
+      document.querySelectorAll('[role="menuitem"], [role="menuitemradio"], [role="option"]')
+    ).find((el) => isVisible(el) && /^(todos los comentarios|all comments)/i.test(cleanText(el.innerText)));
+    if (option) {
+      clickElement(option);
+      await sleep(1500);
+    } else {
+      clickElement(sort);
+      await sleep(300);
+    }
+  }
+
+  /** Despliega todos los comentarios y respuestas de la publicación mientras los va leyendo. */
+  async function collectAllComments() {
+    targetPostId = /^\d+$/.test(externalPostId) && getTargetPostScope().via !== 'document' ? externalPostId : '';
+
+    const hasComments = () =>
+      document.querySelector('[role="article"][aria-label^="Coment" i], [role="article"][aria-label^="Comment" i]');
+    if (getTargetPostScope().via === 'document' && !hasComments()) {
+      const open = visibleButtons(document).find((b) =>
+        /^(comentar|comment|dejar un comentario|leave a comment)\b/i.test(cleanText(b.getAttribute('aria-label')))
+      );
+      if (open) {
+        clickElement(open);
+        await sleep(2500);
+      }
+    }
+
+    await showAllCommentsOrder();
+    let best = collectComments();
+    const clicks = new WeakMap();
+    let idle = 0;
+
+    while (idle < 4 && timeLeft() > 5000) {
+      const before = comments.length;
+      const scopeRoot = commentScopeRoot();
+      // Texto largo recortado con "Ver más" dentro de un comentario.
+      for (const b of visibleButtons(scopeRoot)) {
+        if (!/^(ver m[áa]s|see more)$/i.test(cleanText(b.innerText)) || clicks.get(b) || !isInsideCommentBlock(b)) continue;
+        clicks.set(b, 1);
+        b.click();
+      }
+      const next = visibleButtons(scopeRoot).find(
+        (b) => EXPAND_COMMENTS.test(cleanText(b.innerText)) && (clicks.get(b) || 0) < 3
+      );
+      if (next) {
+        clicks.set(next, (clicks.get(next) || 0) + 1);
+        diagnostic.commentExpandClicks += 1;
+        clickElement(next);
+      } else {
+        const items = buildCommentRoots().filter((r) => scopeRoot === document || scopeRoot.contains(r));
+        const last = items[items.length - 1];
+        if (last) last.scrollIntoView({ block: 'end' });
+      }
+      await sleep(900);
+      const stats = collectComments();
+      if (stats.blocks > best.blocks) best = stats;
+      if (comments.length > before) {
+        idle = 0;
+        reportProgress(
+          `Leyendo comentarios: ${comments.length}${diagnostic.commentTotal ? ` de ${diagnostic.commentTotal}` : ''}...`
+        );
+      } else {
+        idle += 1;
+      }
+    }
+    return best;
   }
 
   // ---------------------------------------------------------------------------
@@ -1684,7 +1923,43 @@ window.__gameaCapturePostData = async function () {
   // ---------------------------------------------------------------------------
 
   async function collectTikTokComments() {
-    await sleep(500);
+    const first = () => document.querySelector('[data-e2e^="comment-level-"], [data-e2e="comment-item"]');
+    if (!first()) {
+      const icon = document.querySelector('[data-e2e="comment-icon"]');
+      if (icon) clickElement(icon.closest('button') || icon);
+      await sleep(2500);
+    }
+    const count = document.querySelector('[data-e2e="comment-count"], [data-e2e="browse-comment-count"]');
+    if (count) diagnostic.commentTotal = parseCount(count.innerText);
+
+    let idle = 0;
+    const clicks = new WeakMap();
+    while (idle < 4 && timeLeft() > 5000) {
+      const before = comments.length;
+      readTikTokComments();
+      const more = Array.from(document.querySelectorAll('[data-e2e^="view-more"], [class*="Reply"] p, [class*="Reply"] span')).find(
+        (el) => isVisible(el) && EXPAND_COMMENTS.test(cleanText(el.innerText)) && (clicks.get(el) || 0) < 3
+      );
+      if (more) {
+        clicks.set(more, (clicks.get(more) || 0) + 1);
+        diagnostic.commentExpandClicks += 1;
+        clickElement(more);
+      } else {
+        const texts = document.querySelectorAll('[data-e2e^="comment-level-"], [data-e2e="comment-item"]');
+        if (texts.length) texts[texts.length - 1].scrollIntoView({ block: 'end' });
+      }
+      await sleep(1000);
+      if (comments.length > before) {
+        idle = 0;
+        reportProgress(`Leyendo comentarios de TikTok: ${comments.length}...`);
+      } else {
+        idle += 1;
+      }
+    }
+    readTikTokComments();
+  }
+
+  function readTikTokComments() {
 
     const itemSelectors = [
       '[data-e2e="comment-item"]',
@@ -1700,6 +1975,21 @@ window.__gameaCapturePostData = async function () {
         items = found;
         break;
       }
+    }
+
+    if (items.length === 0) {
+      // Diseño actual: se parte del texto y se sube hasta el bloque que incluye al autor.
+      const found = new Set();
+      for (const el of document.querySelectorAll('[data-e2e^="comment-level-"]')) {
+        let node = el.parentElement;
+        for (let d = 0; d < 6 && node; d++, node = node.parentElement) {
+          if (node.querySelector('[data-e2e^="comment-username"], a[href*="/@"]')) {
+            found.add(node);
+            break;
+          }
+        }
+      }
+      items = Array.from(found);
     }
 
     let blocks = 0;
@@ -1751,6 +2041,7 @@ window.__gameaCapturePostData = async function () {
       let commentText = '';
       const textSelectors = [
         '[data-e2e="comment-level-1"]',
+        '[data-e2e^="comment-level-"]',
         '[data-e2e="comment-text"]',
         '[class*="comment-text"]',
         '[class*="CommentText"]',
@@ -1791,7 +2082,7 @@ window.__gameaCapturePostData = async function () {
       seenComm.add(key);
       comments.push({
         author_name: safeName,
-        profile_url: (profileUrl || '').slice(0, 500),
+        profile_url: cleanProfileUrl(profileUrl),
         comment_text: safeText,
       });
     }
@@ -1805,15 +2096,26 @@ window.__gameaCapturePostData = async function () {
   // ---------------------------------------------------------------------------
 
   let result;
+  let externalPostId = '';
   try {
     if (platform === 'FACEBOOK') {
+      const scope = getTargetPostScope();
+      diagnostic.reactionScope = scope.via;
+      externalPostId = resolvePostId();
+      if (!isSinglePostPage() && !(scope.via === 'modal' && externalPostId)) {
+        // Desde el muro no se sabe con certeza a qué publicación corresponde cada dato.
+        diagnostic.supported = false;
+        diagnostic.error =
+          'Abre una sola publicación (haz clic en su fecha) y vuelve a capturar. Desde el muro se mezclarían datos de varias publicaciones.';
+        return { post_url: href, post_title: document.title, platform, reactions, comments, diagnostic };
+      }
+      readVisibleTotals();
+      reportProgress('Leyendo reacciones...');
       try {
         const roots = await ensureReactionRoots();
         if (roots.length > 0) {
-          await collectReactionsFromRoots(roots);
-        }
-        if (reactions.length === 0) {
-          collectReactionSummaryFallback();
+          await collectReactionsByType(roots);
+          await closeReactionDialog(roots);
         }
       } catch (err) {
         console.warn('Error al extraer reacciones de Facebook:', err);
@@ -1822,7 +2124,7 @@ window.__gameaCapturePostData = async function () {
       diagnostic.reactionLinks = reactions.length;
 
       try {
-        const stats = collectComments();
+        const stats = await collectAllComments();
         diagnostic.commentBlocks = stats.blocks;
         diagnostic.commentBlocksWithAuthor = stats.withAuthor;
       } catch (err) {
@@ -1845,10 +2147,16 @@ window.__gameaCapturePostData = async function () {
     }
 
     diagnostic.dialogs = document.querySelectorAll('[role="dialog"]').length;
+    diagnostic.loginRequired = Array.from(document.querySelectorAll('[role="dialog"]')).some(isLoginDialog);
     diagnostic.sampleLinks = diagnostic.sampleLinks.slice(0, 4);
 
+    if (!externalPostId && platform === 'FACEBOOK') externalPostId = resolvePostId();
+    diagnostic.reactionTypeUnknown = reactions.filter((r) => !r.reaction_type).length;
+    if (document.hidden) diagnostic.pageHidden = true;
+
     result = {
-      post_url: href,
+      post_url: isSinglePostPage() || !externalPostId ? href : `https://www.facebook.com/${externalPostId}`,
+      external_post_id: externalPostId || null,
       post_title: document.title || `Publicación ${platform}`,
       platform,
       reactions,
@@ -1859,6 +2167,7 @@ window.__gameaCapturePostData = async function () {
     console.error('Error en extracción de datos:', err);
     result = {
       post_url: href,
+      external_post_id: externalPostId || null,
       post_title: document.title || 'Publicación',
       platform,
       reactions,

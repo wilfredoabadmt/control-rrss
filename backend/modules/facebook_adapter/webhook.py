@@ -17,6 +17,7 @@ from core.logging_config import get_logger
 from database import get_async_db
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
 from modules.interactions.matcher import InteractionMatcher, MatchStatus
+from modules.interactions.models import Interaction
 from modules.interactions.processor import InteractionProcessor
 from modules.interactions.schemas import InteractionCreate
 from modules.publications.models import Publication
@@ -32,6 +33,7 @@ from modules.social_accounts.models import SocialPlatform
 from modules.verification.models import Verification
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 logger = get_logger(__name__)
 
@@ -103,6 +105,33 @@ async def _ensure_webhook_publication(
     return pub
 
 
+async def _complete_author(db: AsyncSession, interaction: Interaction, author_id: str | None, name: str | None) -> None:
+    """Pone autor a un comentario que la consulta periódica guardó sin nombre."""
+    if name and (interaction.external_author_name or "Usuario Facebook") == "Usuario Facebook":
+        interaction.external_author_name = name
+        if author_id:
+            interaction.external_author_id = author_id[:100]
+        await db.flush()
+
+
+async def _remove_reaction(db: AsyncSession, publication: Publication, ext_react_id: str) -> None:
+    """La persona retiró su reacción: se elimina solo la registrada por este mismo canal."""
+    row = (
+        await db.execute(
+            select(Interaction)
+            .where(
+                Interaction.publication_id == publication.id,
+                Interaction.external_interaction_id == ext_react_id,
+                Interaction.capture_method == CaptureMethod.WEBHOOK.value,
+            )
+            .options(selectinload(Interaction.verifications), selectinload(Interaction.evidences))
+        )
+    ).scalar_one_or_none()
+    if row:
+        await db.delete(row)
+        await db.flush()
+
+
 async def _process_meta_feed_events(db: AsyncSession, payload: dict[str, Any]) -> int:
     """
     Procesa eventos reales de Meta (`entry[].changes[]` con `field == "feed"`)
@@ -142,7 +171,7 @@ async def _process_meta_feed_events(db: AsyncSession, payload: dict[str, Any]) -
                 processed_count += 1
                 continue
 
-            if verb not in ("add", "edit", "edited"):
+            if verb not in ("add", "edit", "edited") and not (verb == "remove" and item == "reaction"):
                 continue
 
             pub = await _ensure_webhook_publication(
@@ -178,6 +207,7 @@ async def _process_meta_feed_events(db: AsyncSession, payload: dict[str, Any]) -
                     raw_payload=json.dumps(val, ensure_ascii=False),
                 )
                 interaction = await InteractionProcessor.process_interaction(db, item_create, current_user_id="META_WEBHOOK")
+                await _complete_author(db, interaction, sender_id, sender_name)
                 match_res = await InteractionMatcher.match_interaction(db, interaction, context=match_ctx)
                 if match_res.status == MatchStatus.MATCHED and match_res.employee:
                     interaction.data_origin_type = DataOriginType.EMPLOYEE_INTERACTION_OFFICIAL.value
@@ -209,8 +239,14 @@ async def _process_meta_feed_events(db: AsyncSession, payload: dict[str, Any]) -
             # 3. Reacción en tiempo real
             elif item == "reaction":
                 reaction_type = str(val.get("reaction_type") or "LIKE").upper()
+                ext_react_id = f"wh_react_{post_id}_{sender_id or sender_name}"[:100]
+                if verb == "remove":
+                    if sender_id or sender_name:
+                        await _remove_reaction(db, pub, ext_react_id)
+                    pub.meta_reactions_total = max((pub.meta_reactions_total or 0) - 1, 0)
+                    processed_count += 1
+                    continue
                 if sender_id or sender_name:
-                    ext_react_id = f"wh_react_{post_id}_{sender_id or sender_name}"[:100]
                     item_create = InteractionCreate(
                         publication_id=pub.id,
                         platform_id=fb_plat.id,
@@ -230,6 +266,8 @@ async def _process_meta_feed_events(db: AsyncSession, payload: dict[str, Any]) -
                     interaction = await InteractionProcessor.process_interaction(
                         db, item_create, current_user_id="META_WEBHOOK"
                     )
+                    # Quien ya había reaccionado puede cambiar de "Me gusta" a "Me encanta"
+                    interaction.reaction_type = reaction_type
                     match_res = await InteractionMatcher.match_interaction(db, interaction, context=match_ctx)
                     if match_res.status == MatchStatus.MATCHED and match_res.employee:
                         existing_ver = (
@@ -253,7 +291,8 @@ async def _process_meta_feed_events(db: AsyncSession, payload: dict[str, Any]) -
                                     ),
                                 )
                             )
-                pub.meta_reactions_total = (pub.meta_reactions_total or 0) + 1
+                if verb == "add":
+                    pub.meta_reactions_total = (pub.meta_reactions_total or 0) + 1
                 pub.meta_metrics_synced_at = datetime.now(UTC)
                 pub.last_sync_at = datetime.now(UTC)
                 processed_count += 1
