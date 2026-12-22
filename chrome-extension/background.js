@@ -94,10 +94,34 @@ function captureWarnings(d, reactionCount, commentCount) {
   if (d.reactionTypeUnknown > 0) {
     out.push(`En ${d.reactionTypeUnknown} reacciones no se pudo ver el tipo (me gusta, me encanta...).`);
   }
+  if (d.reactionStructure && (reactionCount === 0 || d.reactionTypeUnknown > 0)) {
+    out.push(`Dato técnico para soporte (sin nombres): ${d.reactionStructure}`);
+  }
+  if (d.movedAway) {
+    out.unshift('Facebook cambió a otra publicación durante la lectura. Se guardó solo lo leído de la que abriste; vuelve a ella y repite.');
+  }
   if (d.pageHidden) out.push('La pestaña quedó oculta durante la lectura; déjala visible y repite si falta gente.');
   if (d.reactionError) out.push(`Error al leer reacciones: ${d.reactionError}`);
   if (d.commentError) out.push(`Error al leer comentarios: ${d.commentError}`);
   return out;
+}
+
+/** Carga una dirección en la pestaña y espera a que termine. */
+async function openInTab(tabId, url) {
+  await chrome.tabs.update(tabId, { url });
+  await new Promise((r) => setTimeout(r, 500));
+  for (let i = 0; i < 60; i++) {
+    const tab = await chrome.tabs.get(tabId);
+    if (tab.status === 'complete') break;
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  await new Promise((r) => setTimeout(r, 3000));
+  return chrome.tabs.get(tabId);
+}
+
+function reelIdFromUrl(url) {
+  const m = String(url || '').match(/facebook\.com\/reels?\/(?:[^/?]+\/)*?(\d{5,})/i);
+  return m ? m[1] : null;
 }
 
 let running = false;
@@ -108,12 +132,28 @@ async function runCapture(tabId) {
   // Chrome apaga el proceso tras 30 s sin actividad; una captura larga necesita más.
   const keepAlive = setInterval(() => chrome.runtime.getPlatformInfo(() => {}), 20000);
   await showStatus('Extrayendo reacciones y comentarios. Deja esta pestaña visible...');
+  let returnUrl = null;
   try {
-    const tab = await chrome.tabs.get(tabId);
+    let tab = await chrome.tabs.get(tabId);
     if (tab.url && !isSupportedTabUrl(tab.url)) {
       throw new Error(
         'Abre una publicación de Facebook o un video de TikTok antes de capturar.'
       );
+    }
+
+    // El visor de reels no ofrece la lista de quién reaccionó y pasa solo al siguiente.
+    // El mismo video en su página normal sí la muestra: se lee ahí y luego se vuelve.
+    const reelId = reelIdFromUrl(tab.url);
+    if (reelId) {
+      returnUrl = tab.url;
+      await showStatus('Abriendo el reel en su página de video para poder leer las reacciones...');
+      tab = await openInTab(tabId, `https://www.facebook.com/watch/?v=${reelId}`);
+      if (/\/(login|checkpoint)/i.test(tab.url || '')) {
+        throw new Error('Facebook pide iniciar sesión. Entra a tu cuenta en esta ventana de Chrome y vuelve a capturar.');
+      }
+      if (!(tab.url || '').includes(reelId)) {
+        throw new Error('Facebook no abrió la página de este reel. No se guardó nada; vuelve a intentarlo.');
+      }
     }
 
     // Inyectar content.js si no está ya inyectado
@@ -146,11 +186,15 @@ async function runCapture(tabId) {
     if (d.loginRequired && !(result.reactions || []).length) {
       throw new Error('Facebook pide iniciar sesión. Entra a tu cuenta en esta ventana de Chrome y vuelve a capturar.');
     }
+    if (d.movedAway && !(result.reactions || []).length && !(result.comments || []).length) {
+      throw new Error('Facebook cambió a otra publicación antes de poder leer. No se guardó nada: vuelve a la que quieres y repite.');
+    }
     if (d.supported === false) {
       throw new Error(d.error || 'La página actual no es compatible con la captura.');
     }
 
     const payload = sanitizeCapturePayload(result, tab.url);
+    if (returnUrl) payload.post_url = `https://www.facebook.com/reel/${reelId}/`;
     const reactions = payload.reactions;
     const comments = payload.comments;
 
@@ -248,6 +292,7 @@ async function runCapture(tabId) {
   } catch (err) {
     await setState({ running: false, kind: 'err', message: `❌ ${err.message}` });
   } finally {
+    if (returnUrl) await chrome.tabs.update(tabId, { url: returnUrl }).catch(() => {});
     clearInterval(keepAlive);
     running = false;
   }

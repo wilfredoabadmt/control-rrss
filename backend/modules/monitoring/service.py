@@ -1280,7 +1280,9 @@ class MonitoringHubService:
                 fb_acc = (await db.execute(stmt_fb_acc)).scalar_one_or_none()
                 if fb_acc:
                     fb_acc.current_username = fb_handle
-                    fb_acc.profile_url = p.facebook_profile_url or f"https://facebook.com/{fb_handle}"
+                    # Un alias con espacios no es una dirección: se conserva el enlace registrado
+                    if p.facebook_profile_url or not (fb_acc.profile_url and re.search(r"\s", fb_handle)):
+                        fb_acc.profile_url = p.facebook_profile_url or f"https://facebook.com/{fb_handle}"
                     fb_acc.binding_status = BindingStatus.ACTIVE.value
                 else:
                     fb_acc = SocialAccount(
@@ -3414,6 +3416,9 @@ class MonitoringHubService:
             for raw_val in (sa.current_username, sa.profile_url):
                 if not raw_val:
                     continue
+                # Enlaces de "compartir" o sin usuario: no identifican la cuenta
+                if re.search(r"/share/|^\?|facebook\.com/?\?mibextid", raw_val, re.IGNORECASE):
+                    continue
                 raw_u = raw_val.lstrip("@").strip().lower()
                 pure_u = re.sub(r"[^a-z0-9]", "", raw_u)
                 if pure_u and len(pure_u) >= 4:
@@ -3431,6 +3436,40 @@ class MonitoringHubService:
         return employees, emp_by_id, emp_by_handle
 
     @staticmethod
+    async def _load_known_aliases(
+        db: AsyncSession,
+        emp_by_id: dict[str, Employee],
+        emp_by_handle: dict[str, Employee],
+    ) -> dict[str, Employee]:
+        """
+        Nombres visibles ("Aprende Marketing Conmigo") de cuentas ya identificadas por su enlace.
+
+        Sirven cuando la red social muestra a la persona sin enlace a su perfil. Solo se aprende de
+        cruces hechos por enlace, y se descarta el alias que usan dos funcionarios.
+        """
+        rows = await db.execute(
+            select(Verification.employee_id, Interaction.external_author_name)
+            .join(Interaction, Interaction.id == Verification.interaction_id)
+            .where(
+                Verification.verification_status == VerificationStatus.CONFIRMED.value,
+                Verification.verification_method == "EXTENSION_AUTO_CAPTURE",
+                Verification.explanation.contains("URL_HANDLE", autoescape=True),
+                Interaction.external_author_name.is_not(None),
+            )
+            .distinct()
+        )
+        owners: dict[str, set[str]] = {}
+        for employee_id, alias in rows:
+            key = normalize_name(alias)
+            if len(key) >= 4 and employee_id in emp_by_id:
+                owners.setdefault(key, set()).add(employee_id)
+        return {
+            key: emp_by_id[next(iter(ids))]
+            for key, ids in owners.items()
+            if len(ids) == 1 and key not in emp_by_handle
+        }
+
+    @staticmethod
     async def _ingest_structured_reactions(
         db: AsyncSession,
         pub: Publication,
@@ -3443,7 +3482,8 @@ class MonitoringHubService:
         Cruza una lista estructurada de `(nombre, tipo_reaccion, profile_url)` contra el padrón
         e inserta/actualiza interacciones de reacción sin sobrescribir comentarios existentes.
         """
-        employees, _, emp_by_handle = await MonitoringHubService._load_active_employees_and_handles(db)
+        employees, emp_by_id, emp_by_handle = await MonitoringHubService._load_active_employees_and_handles(db)
+        known_aliases = await MonitoringHubService._load_known_aliases(db, emp_by_id, emp_by_handle)
         name_matcher = EmployeeNameMatcher(employees)
         matched_results: list[MatchedEmployeeItem] = []
         unmatched_names: list[str] = []
@@ -3476,6 +3516,12 @@ class MonitoringHubService:
                 if matched_emp:
                     match_reason = "HANDLE"
                     match_score = 1.0
+
+            # Con enlace a otra cuenta, el mismo nombre visible puede ser de otra persona
+            if not matched_emp and not profile_url and c_norm in known_aliases:
+                matched_emp = known_aliases[c_norm]
+                match_reason = "KNOWN_ALIAS"
+                match_score = 1.0
 
             if not matched_emp:
                 match_result = name_matcher.match(clean_name)
@@ -3567,7 +3613,7 @@ class MonitoringHubService:
                     verification_method=verification_method_val,
                     verified_at=now_dt,
                     verified_by_user_id=str(current_user.id),
-                    explanation=f"Reacción {react_val} importada y verificada contra padrón de funcionarios por {current_user.email}.",
+                    explanation=f"Reacción {react_val} importada y cruzada por {match_reason} contra el padrón por {current_user.email}.",
                 )
                 db.add(verification)
                 await db.flush()
@@ -3576,7 +3622,7 @@ class MonitoringHubService:
                 verification.verification_method = verification_method_val
                 verification.verified_at = now_dt
                 verification.verified_by_user_id = str(current_user.id)
-                verification.explanation = f"Reacción {react_val} actualizada por {current_user.email}."
+                verification.explanation = f"Reacción {react_val} actualizada y cruzada por {match_reason} por {current_user.email}."
 
             matched_results.append(
                 MatchedEmployeeItem(
@@ -4114,7 +4160,8 @@ class MonitoringHubService:
         citizen_comments: list[ParsedCitizenCommentItem] = []
 
         if req.comments:
-            employees, _, emp_by_handle = await MonitoringHubService._load_active_employees_and_handles(db)
+            employees, emp_by_id, emp_by_handle = await MonitoringHubService._load_active_employees_and_handles(db)
+            known_aliases = await MonitoringHubService._load_known_aliases(db, emp_by_id, emp_by_handle)
             comment_name_matcher = EmployeeNameMatcher(employees)
             now_dt = datetime.now(UTC)
             seen_comment_emp_ids: set[str] = set()
@@ -4164,6 +4211,11 @@ class MonitoringHubService:
                     if matched_emp:
                         match_reason = "HANDLE"
                         match_score = 1.0
+
+                if not matched_emp and not profile_url and author_norm in known_aliases:
+                    matched_emp = known_aliases[author_norm]
+                    match_reason = "KNOWN_ALIAS"
+                    match_score = 1.0
 
                 if not matched_emp:
                     match_res = comment_name_matcher.match(clean_author)

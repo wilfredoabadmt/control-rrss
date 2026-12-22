@@ -499,3 +499,68 @@ async def test_auto_capture_account_shared_by_two_people_uses_the_name(async_db:
         user,
     )
     assert [m.employee_id for m in res.matched_employees] == [emp.employee_id]
+
+
+async def _capture_alias(db: AsyncSession, user: User, post: str, url: str | None, comment: bool = False):
+    name = "Aprende Marketing Conmigo"
+    items = (
+        {"comments": [AutoCapturedCommentItem(author_name=name, comment_text="Bien", profile_url=url)]}
+        if comment
+        else {"reactions": [AutoCapturedReactionItem(author_name=name, profile_url=url, reaction_type="LOVE")]}
+    )
+    return await MonitoringHubService.auto_capture_post(
+        db, AutoCapturePostRequest(post_url=f"https://www.facebook.com/ElAlto/posts/{post}", **items), user
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("learned_from_comment", [True, False])
+async def test_auto_capture_matches_by_account_alias_not_by_person_name(
+    async_db: AsyncSession, learned_from_comment: bool
+):
+    """Una cuenta con alias se cruza por su enlace y, ya conocida, también cuando no hay enlace."""
+    user, emp, plat = await _capture_context(async_db)
+    async_db.add(
+        SocialAccount(
+            employee_id=emp.employee_id,
+            platform_id=plat.id,
+            current_username="aprendemkt",
+            profile_url="https://www.facebook.com/aprendemkt",
+            binding_status=BindingStatus.ACTIVE.value,
+        )
+    )
+    await async_db.commit()
+
+    unknown = await _capture_alias(async_db, user, "710000001", None)
+    assert unknown.matched_employees == [] and unknown.unmatched_names == ["Aprende Marketing Conmigo"]
+
+    first = await _capture_alias(
+        async_db, user, "710000002", "https://www.facebook.com/aprendemkt", learned_from_comment
+    )
+    found = first.matched_comment_employees if learned_from_comment else first.matched_employees
+    assert [(m.employee_id, m.match_reason) for m in found] == [(emp.employee_id, "URL_HANDLE")]
+
+    later = await _capture_alias(async_db, user, "710000003", None)
+    assert [(m.employee_id, m.match_reason) for m in later.matched_employees] == [(emp.employee_id, "KNOWN_ALIAS")]
+
+    # Otra persona con el mismo nombre visible, pero con otra cuenta
+    homonym = await _capture_alias(async_db, user, "710000004", "https://www.facebook.com/otra.persona")
+    assert homonym.matched_employees == []
+
+
+@pytest.mark.asyncio
+async def test_visible_account_name_keeps_link_and_matches(async_db: AsyncSession):
+    """Escribir el nombre visible de la cuenta conserva el enlace registrado y ambos sirven para cruzar."""
+    from modules.employees.service import EmployeeService
+
+    user, emp, _ = await _capture_context(async_db)
+    for value in ("https://www.facebook.com/aprendemkt", "Aprende Marketing Conmigo"):
+        await EmployeeService._link_or_update_social_account(async_db, emp.employee_id, "FACEBOOK", value)
+        await async_db.commit()
+    account = (await async_db.execute(select(SocialAccount))).scalar_one()
+    assert account.profile_url == "https://www.facebook.com/aprendemkt"
+
+    by_name = await _capture_alias(async_db, user, "720000001", None)
+    by_link = await _capture_alias(async_db, user, "720000002", "https://www.facebook.com/aprendemkt")
+    assert by_name.matched_employees[0].match_reason == "HANDLE"
+    assert by_link.matched_employees[0].match_reason == "URL_HANDLE"

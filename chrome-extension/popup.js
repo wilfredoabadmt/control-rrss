@@ -77,6 +77,19 @@ function appendResultNote(section, text) {
   section.appendChild(note);
 }
 
+const ALIAS_HINT =
+  'Si alguno es un funcionario, escribe ese nombre tal cual en su cuenta de Facebook dentro del sistema y repite la captura.';
+
+/** Cómo se reconoció a la persona, en palabras claras. */
+function matchLabel(reason) {
+  const labels = {
+    URL_HANDLE: 'por el enlace de su cuenta',
+    HANDLE: 'por el nombre de su cuenta',
+    KNOWN_ALIAS: 'por el alias de su cuenta',
+  };
+  return labels[reason] || (reason ? 'por parecido con su nombre (revisar)' : '');
+}
+
 function renderCaptureResult(body, payload, diagnostic) {
   if (!resultBox) return;
   clearResults();
@@ -98,7 +111,7 @@ function renderCaptureResult(body, payload, diagnostic) {
     );
     for (const item of matchedReactions) {
       const name = item.full_name || item.employee_id || 'Funcionario';
-      const metaParts = [item.department, item.match_reason, item.match_score].filter(
+      const metaParts = [item.department, matchLabel(item.match_reason)].filter(
         (v) => v !== undefined && v !== null && v !== ''
       );
       appendResultItem(
@@ -124,8 +137,9 @@ function renderCaptureResult(body, payload, diagnostic) {
     if (names.length) {
       appendResultNote(
         section,
-        `Nombres detectados (muestra): ${names.slice(0, 10).join(', ')}${names.length > 10 ? '…' : ''}`
+        `Nombres detectados: ${names.slice(0, 500).join(', ')}`
       );
+      appendResultNote(section, ALIAS_HINT);
     }
   } else if (capturedReactions.length > 0 && reactionsMatched > 0 && !Array.isArray(body.matched_employees)) {
     const section = appendResultSection(
@@ -143,7 +157,7 @@ function renderCaptureResult(body, payload, diagnostic) {
     );
     for (const item of matchedComments) {
       const name = item.full_name || item.employee_id || 'Funcionario';
-      const metaParts = [item.department, item.match_reason, item.match_score].filter(
+      const metaParts = [item.department, matchLabel(item.match_reason)].filter(
         (v) => v !== undefined && v !== null && v !== ''
       );
       const commentText = String(item.comment_text || '').trim();
@@ -176,8 +190,9 @@ function renderCaptureResult(body, payload, diagnostic) {
     );
     appendResultNote(
       section,
-      `${unmatched.slice(0, 10).join(', ')}${unmatched.length > 10 ? '…' : ''}`
+      unmatched.slice(0, 500).join(', ')
     );
+    appendResultNote(section, ALIAS_HINT);
   }
 
   if (

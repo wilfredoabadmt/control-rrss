@@ -16,6 +16,9 @@ Al actualizar los archivos, pulsa el botón de recargar de la extensión en `chr
 - Cambia a "Todos los comentarios", despliega comentarios y respuestas, y descarta los de otras publicaciones que Facebook muestra debajo.
 - Cada comentario lleva su identificador oficial: si el sistema ya lo tenía sin autor (así lo entrega la API de Meta), se completa el nombre en vez de duplicarlo.
 - Compara lo leído con los totales que muestra Facebook y avisa si faltó algo.
+- Un reel se lee en su página de video (ahí Facebook muestra quién reaccionó) y al terminar se vuelve al reel. Nunca pulsa "Me gusta".
+- El cruce usa la cuenta registrada: enlace, nombre de cuenta o alias ya conocido; el nombre del funcionario queda como último recurso.
+- En reels y videos pausa la reproducción y queda fija en el que está abierto; si Facebook cambia a otro, se detiene y no guarda nada ajeno.
 - Sigue trabajando aunque se cierre la ventanita, pero la pestaña debe quedar visible.
 
 ## Límites

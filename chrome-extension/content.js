@@ -43,12 +43,85 @@ window.__gameaCapturePostData = async function () {
     commentExpandClicks: 0,
     commentsOtherPosts: 0,
     pageHidden: false,
+    movedAway: false,
     sampleLinks: [],
   };
 
   const startedAll = Date.now();
   const MAX_TOTAL_MS = 6 * 60 * 1000;
   const timeLeft = () => MAX_TOTAL_MS - (Date.now() - startedAll);
+
+  // ---------------------------------------------------------------------------
+  // Reels y videos: la captura queda fija en el que está abierto
+  // ---------------------------------------------------------------------------
+  const isPlayerPage = isFacebook && /\/(?:reels?|videos)\/|^\/watch/i.test(location.pathname);
+  const startIds = Array.from(getCurrentPostIds());
+  let lockedVideo = null;
+  let lockTimer = 0;
+  let lockedState = null;
+
+  function inViewport(el) {
+    const r = el.getBoundingClientRect();
+    return r.bottom > 0 && r.right > 0 && r.top < window.innerHeight && r.left < window.innerWidth;
+  }
+
+  function mainVideo() {
+    const area = (v) => {
+      const r = v.getBoundingClientRect();
+      const h = Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0);
+      return Math.max(h, 0) * r.width;
+    };
+    return Array.from(document.querySelectorAll('video')).sort((a, b) => area(b) - area(a))[0] || null;
+  }
+
+  /** Pausa el video: al terminar, Facebook pasa solo al siguiente. */
+  function lockPlayer() {
+    if (!isPlayerPage) return;
+    lockedVideo = mainVideo();
+    if (lockedVideo) lockedState = { loop: lockedVideo.loop, paused: lockedVideo.paused };
+    const hold = () => {
+      if (!lockedVideo || movedAway()) return;
+      lockedVideo.loop = true;
+      if (!lockedVideo.paused) lockedVideo.pause();
+    };
+    hold();
+    lockTimer = setInterval(hold, 250);
+  }
+
+  function unlockPlayer() {
+    clearInterval(lockTimer);
+    if (!lockedVideo || !lockedVideo.isConnected) return;
+    lockedVideo.loop = lockedState.loop;
+    if (!lockedState.paused && !movedAway()) Promise.resolve(lockedVideo.play()).catch(() => {});
+  }
+
+  /** true si la página ya muestra otra publicación: desde ahí no se lee nada más. */
+  function movedAway() {
+    if (diagnostic.movedAway) return true;
+    const now = Array.from(getCurrentPostIds());
+    const otherUrl = startIds.length > 0 && now.length > 0 && !now.some((id) => startIds.includes(id));
+    const otherVideo = isPlayerPage && lockedVideo && lockedVideo.isConnected && !inViewport(lockedVideo);
+    if (otherUrl || otherVideo) diagnostic.movedAway = true;
+    return diagnostic.movedAway;
+  }
+
+  /** Acerca un elemento sin mover el visor de reels (moverlo cambia de reel). */
+  function scrollToItem(el, block) {
+    if (!isPlayerPage) {
+      el.scrollIntoView({ block, inline: 'nearest' });
+      return;
+    }
+    for (let box = el.parentElement; box && box !== document.body; box = box.parentElement) {
+      if (box.querySelector('video')) return;
+      if (box.scrollHeight - box.clientHeight < 10) continue;
+      if (!/(auto|scroll|overlay)/i.test(getComputedStyle(box).overflowY)) continue;
+      const r = el.getBoundingClientRect();
+      const b = box.getBoundingClientRect();
+      if (block === 'end') box.scrollTop += Math.max(r.bottom - b.bottom, 0) + 200;
+      else if (r.top < b.top || r.bottom > b.bottom) box.scrollTop += r.top - b.top - b.height / 2;
+      return;
+    }
+  }
 
   function reportProgress(message) {
     if (document.hidden) diagnostic.pageHidden = true;
@@ -435,7 +508,46 @@ window.__gameaCapturePostData = async function () {
     return '';
   }
 
+  // Dirección de la imagen de cada icono -> tipo, aprendida donde Facebook sí la rotula.
+  const reactionIcons = new Map();
+
+  function iconSources(root) {
+    const out = [];
+    for (const n of root.querySelectorAll('img[src], image')) {
+      const src = n.getAttribute('src') || n.getAttribute('href') || n.getAttribute('xlink:href');
+      if (src) out.push(src);
+    }
+    return out;
+  }
+
+  function learnReactionIcons(root) {
+    const ambiguous = new Set();
+    for (const el of root.querySelectorAll('[aria-label]')) {
+      const label = cleanText(el.getAttribute('aria-label'));
+      if (!/\d/.test(label) || label.length > 80) continue;
+      const type = matchReactionType(label);
+      const icons = type ? iconSources(el) : [];
+      if (icons.length !== 1) continue;
+      if (reactionIcons.has(icons[0]) && reactionIcons.get(icons[0]) !== type) ambiguous.add(icons[0]);
+      reactionIcons.set(icons[0], type);
+    }
+    ambiguous.forEach((src) => reactionIcons.delete(src));
+  }
+
+  function typeFromIcons(root) {
+    for (const src of iconSources(root)) if (reactionIcons.has(src)) return reactionIcons.get(src);
+    return null;
+  }
+
   function inferReactionFromRow(anchor) {
+    if (reactionIcons.size) {
+      let row = anchor;
+      for (let d = 0; d < 9 && row && row !== document.body; d++, row = row.parentElement) {
+        if (row.querySelector('[role="tab"]') || (d > 0 && row.querySelectorAll('[role="button"]').length > 2)) break;
+        const type = typeFromIcons(row);
+        if (type) return type;
+      }
+    }
     let node = anchor;
     let foundLike = null;
     for (let depth = 0; depth < 4 && node && node !== document.body; depth++, node = node.parentElement) {
@@ -856,13 +968,15 @@ window.__gameaCapturePostData = async function () {
     return '';
   }
 
+  let visibleCounts = {};
+
   /** Totales que muestra Facebook, para comparar con lo capturado. */
   function readVisibleTotals() {
-    const root = getTargetPostScope().root || document;
+    const root = getTargetPostScope().root || playerScope() || document;
     const byType = {};
     for (const el of root.querySelectorAll('[aria-label]')) {
       const label = cleanText(el.getAttribute('aria-label'));
-      if (label.length > 60 || isInsideCommentBlock(el)) continue;
+      if (label.length > 60 || isInsideCommentBlock(el) || (isPlayerPage && !inViewport(el))) continue;
       let m = label.match(/^(.+?):\s*(\d[\d.,]*\s*(?:mil|k|m)?)\s*(?:personas?|people|person)$/i);
       const type = m && matchReactionType(m[1]);
       if (type) byType[type] = Math.max(byType[type] || 0, parseCount(m[2]));
@@ -872,10 +986,12 @@ window.__gameaCapturePostData = async function () {
       if (m) diagnostic.commentTotal = Math.max(diagnostic.commentTotal, parseCount(m[1]));
     }
     for (const el of root.querySelectorAll('[role="button"], button')) {
-      if (isInsideCommentBlock(el)) continue;
+      if (isInsideCommentBlock(el) || (isPlayerPage && !inViewport(el))) continue;
       const m = cleanText(el.innerText).match(/^(\d[\d.,]*\s*(?:mil|k|m)?)\s*(?:comentarios?|comments?)$/i);
       if (m) diagnostic.commentTotal = Math.max(diagnostic.commentTotal, parseCount(m[1]));
     }
+    visibleCounts = byType;
+    learnReactionIcons(root);
     const sum = Object.values(byType).reduce((a, b) => a + b, 0);
     diagnostic.reactionTotal = Math.max(diagnostic.reactionTotal, sum);
   }
@@ -917,10 +1033,28 @@ window.__gameaCapturePostData = async function () {
     );
   }
 
+  /** Bloque del video abierto con sus reacciones; debajo Facebook puede listar otros videos. */
+  function playerScope() {
+    const video = lockedVideo && lockedVideo.isConnected ? lockedVideo : mainVideo();
+    if (!isPlayerPage || !video) return null;
+    for (let box = video.parentElement; box && box !== document.body; box = box.parentElement) {
+      if (box.querySelectorAll('video').length > 1) return null;
+      const opener = Array.from(box.querySelectorAll('[role="button"][aria-label]')).some(
+        (b) => /^[^:]{2,25}:\s*\d/.test(cleanText(b.getAttribute('aria-label'))) && !isInsideCommentBlock(b)
+      );
+      if (opener) return box;
+    }
+    return null;
+  }
+
   function findReactionSummaryCandidates() {
     const byTarget = new Map();
     const scored = [];
-    const scope = getTargetPostScope();
+    let scope = getTargetPostScope();
+    if (!scope.root) {
+      const player = playerScope();
+      if (player) scope = { root: player, via: 'video' };
+    }
     diagnostic.reactionScope = scope.via;
     const searchRoot = scope.root || document;
     const reactionAction =
@@ -935,6 +1069,7 @@ window.__gameaCapturePostData = async function () {
 
     const consider = (el, isLeafPass = false) => {
       if (!el || !el.isConnected) return;
+      if (isPlayerPage && !scope.root && !inViewport(el)) return;
       if (scope.root && !scope.root.contains(el)) return;
       if (isInsideExcludedLabel(el)) return;
       if (isExcludedSurface(el)) return;
@@ -960,6 +1095,7 @@ window.__gameaCapturePostData = async function () {
       if (scope.root && !scope.root.contains(target)) return;
       if (isInsideCommentBlock(target)) return;
       if (target.querySelectorAll('[role="button"], button').length > 3) return;
+      if (isLikeButton(target) || isLikeButton(el)) return;
       if (target.querySelector && target.querySelector('[contenteditable="true"]')) return;
 
       const aria = cleanText(el.getAttribute('aria-label') || '');
@@ -1135,21 +1271,36 @@ window.__gameaCapturePostData = async function () {
 
     scored.sort((a, b) => b.score - a.score);
     const found = scored.slice(0, 8).map((item) => item.el);
+    const openers = [];
     for (const el of searchRoot.querySelectorAll('[role="button"][aria-label]')) {
       const label = cleanText(el.getAttribute('aria-label'));
       if (!/^[^:]{2,25}:\s*\d[\d.,]*\s*(mil|k|m)?\s*(personas?|people|person)$/i.test(label)) continue;
       if (!matchReactionType(label) || !isVisible(el) || isInsideCommentBlock(el)) continue;
-      if (!found.includes(el)) found.push(el);
+      if (isPlayerPage && !scope.root && !inViewport(el)) continue;
+      // Es el botón que abre la lista: se prueba primero
+      if (!found.includes(el)) openers.push(el);
     }
-    return found.slice(0, 10);
+    return openers.concat(found).slice(0, 10);
+  }
+
+  /**
+   * Botones que harían reaccionar a la cuenta del usuario. En los reels, "Me gusta, 224 reacciones"
+   * es el botón de dar Me gusta; el que abre la lista se rotula "Me gusta: 109 personas".
+   */
+  function isLikeButton(target) {
+    if (!target || target.closest('[role="tab"], [role="tablist"], [role="menu"]')) return false;
+    const label = cleanText(target.getAttribute('aria-label') || target.innerText || '');
+    if (/^[^:]{2,25}:\s*\d/.test(label) || /qui[eé]n|who/i.test(label)) return false;
+    return /^(reaccionar|react|eliminar|quitar|remove|cambiar|change|ya no|unlike|(me (gusta|encanta|importa|divierte|asombra|sorprende|entristece|enoja|enfada)|like|love|care|haha|wow|sad|angry)(?![\p{L}]))/iu.test(label);
   }
 
   function clickElement(el) {
-    if (!el) return false;
+    if (!el || movedAway()) return false;
     const target = isButtonLike(el) ? el : el.closest('[role="button"], button') || el;
+    if (isLikeButton(target) || isLikeButton(el)) return false;
     try {
       try {
-        target.scrollIntoView({ block: 'center', inline: 'center' });
+        scrollToItem(target, 'center');
       } catch (_) {}
       for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) {
         try {
@@ -1255,7 +1406,13 @@ window.__gameaCapturePostData = async function () {
     const key = profileUrl ? profileKey(profileUrl, cleaned) : `name:${nameKey}`;
     const type = forcedReactionType || reactionType || null;
 
-    const known = reactionByKey.get(key) || ((forcedReactionType || !profileUrl) && reactionByName.get(nameKey));
+    let known = reactionByKey.get(key) || ((forcedReactionType || !profileUrl) && reactionByName.get(nameKey));
+    const sameName = reactionByName.get(nameKey);
+    if (!known && sameName && !sameName.profile_url) {
+      known = sameName;
+      known.profile_url = profileUrl || null;
+      reactionByKey.set(key, known);
+    }
     if (known) {
       if (forcedReactionType || (!known.reaction_type && type)) known.reaction_type = type;
       return false;
@@ -1282,8 +1439,48 @@ window.__gameaCapturePostData = async function () {
     )}`;
   }
 
+  const hoveredLinks = new WeakSet();
+
+  /**
+   * Facebook a veces deja los nombres con enlace vacío ("#") o sin enlace. La ventana ya está
+   * confirmada como la de reacciones: cada fila es una foto con el nombre al lado.
+   */
+  function collectReactionsFromPlainRows(root) {
+    for (const el of root.querySelectorAll('span, strong, a, div[dir="auto"]')) {
+      if (el.querySelector('span, strong, a, div') || !cleanText(el.textContent)) continue;
+      if (el.closest('[role="tab"], [role="tablist"], [role="button"], button, [role="heading"], h1, h2, h3, h4, svg')) continue;
+      const link = el.closest('a');
+      const linkHref = link ? link.href : '';
+      if (linkHref && (isFacebookProfileUrl(linkHref) || isRelativeProfileLink(link))) continue;
+      if (seenReactionElemSignature.get(el) === el.textContent) continue;
+
+      // Subir hasta la fila: el primer contenedor que además tiene la foto.
+      let row = el.parentElement;
+      for (let d = 0; d < 9 && row && row !== root && !row.querySelector('image, img, svg'); d++) row = row.parentElement;
+      if (!row || row === root || !row.querySelector('image, img, svg')) continue;
+      if (row.querySelector('[role="tab"], [role="tablist"]')) continue;
+      // En la fila, el nombre es el primer texto; lo demás es "3 amigos en común", etc.
+      const texts = Array.from(row.querySelectorAll('span, strong, a, div')).filter(
+        (n) => !n.querySelector('span, strong, a, div') && cleanText(n.textContent) && !n.closest('[role="button"], button, svg')
+      );
+      if (texts[0] !== el) continue;
+      seenReactionElemSignature.set(el, el.textContent);
+      const name = cleanPersonName(el.textContent);
+      if (!/\p{L}{2}/u.test(name)) continue;
+      addReaction(name, '', inferReactionFromRow(row));
+      // Al pasar el puntero, Facebook suele completar la dirección; se lee en la próxima vuelta.
+      if (link && !hoveredLinks.has(link)) {
+        hoveredLinks.add(link);
+        for (const type of ['pointerover', 'mouseover', 'focusin']) {
+          link.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window }));
+        }
+      }
+    }
+  }
+
   function collectReactionsFromRoot(root) {
-    if (!root) return;
+    if (!root || movedAway()) return;
+    collectReactionsFromPlainRows(root);
 
     // Primera pasada: enlaces de perfil directos (URLs absolutas y relativas)
     for (const a of root.querySelectorAll('a[href], [role="link"][href]')) {
@@ -1363,7 +1560,8 @@ window.__gameaCapturePostData = async function () {
   }
 
   function dispatchWheel(el, deltaY) {
-    if (!el) return;
+    // En el visor de reels la rueda significa "siguiente reel".
+    if (!el || isPlayerPage) return;
     try {
       el.dispatchEvent(
         new WheelEvent('wheel', {
@@ -1482,7 +1680,7 @@ window.__gameaCapturePostData = async function () {
       const maxMs = 120000;
       const maxSteps = 800;
 
-      for (let step = 0; step < maxSteps && Date.now() - startedAt < maxMs; step++) {
+      for (let step = 0; step < maxSteps && Date.now() - startedAt < maxMs && !movedAway(); step++) {
         diagnostic.reactionScrollSteps += 1;
         const beforeCount = reactions.length;
         const beforeTop = sc.scrollTop || 0;
@@ -1544,7 +1742,12 @@ window.__gameaCapturePostData = async function () {
     });
     const text = cleanText(labels.filter(Boolean).join(' '));
     if (/^(todas?|todos|all)\b/i.test(text)) return 'ALL';
-    return matchReactionType(text);
+    const type = matchReactionType(text) || typeFromIcons(tab);
+    if (type) return type;
+    // Último dato: la cantidad coincide con la de un solo tipo ("Me encanta: 80 personas").
+    const count = parseCount(cleanText(tab.innerText));
+    const same = Object.keys(visibleCounts).filter((k) => count > 0 && visibleCounts[k] === count);
+    return same.length === 1 ? same[0] : null;
   }
 
   function reactionTabs(root) {
@@ -1568,8 +1771,14 @@ window.__gameaCapturePostData = async function () {
   }
 
   /** Recorre "Todas" y luego cada tipo, para saber con certeza qué reacción puso cada persona. */
-  async function collectReactionsByType(roots) {
+  async function collectReactionsByType(openedRoots) {
+    await sleep(1200);
+    let roots = openedRoots.filter((r) => r.isConnected && isVisible(r));
+    if (!roots.length) roots = getReactionRoots();
+    if (!roots.length) return [];
     const root = roots[0];
+    learnReactionIcons(root);
+    diagnostic.reactionStructure = describeStructure(root);
     let tabs = reactionTabs(root);
     const all = tabs.get('ALL');
     if (all) {
@@ -1583,7 +1792,7 @@ window.__gameaCapturePostData = async function () {
 
     const more = moreTab(root);
     for (const type of REACTION_ORDER) {
-      if (timeLeft() < 60000) break;
+      if (timeLeft() < 60000 || movedAway()) break;
       let tab = reactionTabs(root).get(type);
       if (!tab && more) {
         clickElement(more);
@@ -1606,6 +1815,26 @@ window.__gameaCapturePostData = async function () {
         forcedReactionType = null;
       }
     }
+    return roots;
+  }
+
+  /** Esquema de la ventana (etiquetas y roles, nunca nombres) para corregir si Facebook cambia. */
+  function describeStructure(root) {
+    const shape = (el, depth) => {
+      const href = el.getAttribute('href');
+      const role = el.getAttribute('role');
+      const text = Array.from(el.childNodes).some((n) => n.nodeType === 3 && n.textContent.trim());
+      let s = el.tagName.toLowerCase() + (role ? `.${role}` : '') + (href ? (href.startsWith('#') ? '#' : '@') : '');
+      if (el.hasAttribute('aria-label')) s += '!';
+      if (text) s += '"';
+      const kids = depth > 0 ? Array.from(el.children).slice(0, 4).map((c) => shape(c, depth - 1)) : [];
+      return kids.length ? `${s}(${kids.join(' ')})` : s;
+    };
+    const tabs = Array.from(root.querySelectorAll('[role="tab"]')).slice(0, 3).map((x) => shape(x, 3));
+    const photo = Array.from(root.querySelectorAll('image, img')).find((n) => !n.closest('[role="tab"]'));
+    let row = photo;
+    for (let d = 0; d < 12 && row && row !== root && !cleanText(row.textContent); d++) row = row.parentElement;
+    return `pestañas ${tabs.join(' ') || 'ninguna'} | fila ${row && row !== root ? shape(row, 9) : 'no hallada'}`.slice(0, 700);
   }
 
   async function closeReactionDialog(roots) {
@@ -1784,6 +2013,7 @@ window.__gameaCapturePostData = async function () {
   function collectComments() {
     let blocks = 0;
     let withAuthor = 0;
+    if (movedAway()) return { blocks, withAuthor };
     const scopeRoot = commentScopeRoot();
     const isReelOrVideo = getTargetPostScope().via === 'document';
     const roots = buildCommentRoots().filter((r) => scopeRoot === document || scopeRoot.contains(r));
@@ -1798,6 +2028,15 @@ window.__gameaCapturePostData = async function () {
       if (!commentLabel && !hasReply) continue;
 
       const ref = commentRef(root);
+      if (isPlayerPage && startIds.length) {
+        const own = Array.from(root.querySelectorAll('a[href*="comment_id="]'))
+          .map((a) => (parseUrl(a.href) || { pathname: '' }).pathname.match(/\/(?:reel|videos)\/(?:[^/]+\/)*?(\d{5,})/))
+          .find(Boolean);
+        if (own && !startIds.includes(own[1])) {
+          diagnostic.commentsOtherPosts += 1;
+          continue;
+        }
+      }
       if (ref && ref.postId) {
         if (!targetPostId && isReelOrVideo) targetPostId = ref.postId;
         if (targetPostId && ref.postId !== targetPostId) {
@@ -1868,7 +2107,7 @@ window.__gameaCapturePostData = async function () {
     const hasComments = () =>
       document.querySelector('[role="article"][aria-label^="Coment" i], [role="article"][aria-label^="Comment" i]');
     if (getTargetPostScope().via === 'document' && !hasComments()) {
-      const open = visibleButtons(document).find((b) =>
+      const open = visibleButtons(document).filter(inViewport).find((b) =>
         /^(comentar|comment|dejar un comentario|leave a comment)\b/i.test(cleanText(b.getAttribute('aria-label')))
       );
       if (open) {
@@ -1882,7 +2121,7 @@ window.__gameaCapturePostData = async function () {
     const clicks = new WeakMap();
     let idle = 0;
 
-    while (idle < 4 && timeLeft() > 5000) {
+    while (idle < 4 && timeLeft() > 5000 && !movedAway()) {
       const before = comments.length;
       const scopeRoot = commentScopeRoot();
       // Texto largo recortado con "Ver más" dentro de un comentario.
@@ -1901,7 +2140,7 @@ window.__gameaCapturePostData = async function () {
       } else {
         const items = buildCommentRoots().filter((r) => scopeRoot === document || scopeRoot.contains(r));
         const last = items[items.length - 1];
-        if (last) last.scrollIntoView({ block: 'end' });
+        if (last) scrollToItem(last, 'end');
       }
       await sleep(900);
       const stats = collectComments();
@@ -2102,6 +2341,7 @@ window.__gameaCapturePostData = async function () {
       const scope = getTargetPostScope();
       diagnostic.reactionScope = scope.via;
       externalPostId = resolvePostId();
+      lockPlayer();
       if (!isSinglePostPage() && !(scope.via === 'modal' && externalPostId)) {
         // Desde el muro no se sabe con certeza a qué publicación corresponde cada dato.
         diagnostic.supported = false;
@@ -2114,8 +2354,8 @@ window.__gameaCapturePostData = async function () {
       try {
         const roots = await ensureReactionRoots();
         if (roots.length > 0) {
-          await collectReactionsByType(roots);
-          await closeReactionDialog(roots);
+          const used = await collectReactionsByType(roots);
+          await closeReactionDialog(used.length ? used : roots);
         }
       } catch (err) {
         console.warn('Error al extraer reacciones de Facebook:', err);
@@ -2150,6 +2390,8 @@ window.__gameaCapturePostData = async function () {
     diagnostic.loginRequired = Array.from(document.querySelectorAll('[role="dialog"]')).some(isLoginDialog);
     diagnostic.sampleLinks = diagnostic.sampleLinks.slice(0, 4);
 
+    // En un video, el número de la dirección no es el de la publicación: el bueno está en sus comentarios
+    if (isPlayerPage && /^\d+$/.test(targetPostId || '')) externalPostId = targetPostId;
     if (!externalPostId && platform === 'FACEBOOK') externalPostId = resolvePostId();
     diagnostic.reactionTypeUnknown = reactions.filter((r) => !r.reaction_type).length;
     if (document.hidden) diagnostic.pageHidden = true;
@@ -2182,5 +2424,6 @@ window.__gameaCapturePostData = async function () {
     };
   }
 
+  if (platform === 'FACEBOOK') unlockPlayer();
   return result;
 };

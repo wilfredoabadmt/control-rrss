@@ -303,7 +303,10 @@ class EmployeeService:
 
         if existing_acc:
             existing_acc.current_username = username
-            existing_acc.profile_url = profile_url
+            # Un alias con espacios ("Aprende Marketing Conmigo") no es una dirección:
+            # se conserva el enlace registrado y el cruce usa ambos datos.
+            if not (existing_acc.profile_url and " " in username):
+                existing_acc.profile_url = profile_url
             existing_acc.binding_status = BindingStatus.ACTIVE.value
         else:
             new_acc = SocialAccount(
