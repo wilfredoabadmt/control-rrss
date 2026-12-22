@@ -1,3 +1,4 @@
+import type { AccountActivity } from '../types';
 import { apiClient } from './client';
 
 export interface AnalyticsKPIs {
@@ -75,6 +76,7 @@ export interface EmployeeCommentDetail {
   comment_text: string;
   created_at?: string | null;
   associated_reaction?: string | null;
+  account?: string | null;
 }
 
 export interface EmployeeAnalyticsItem {
@@ -87,6 +89,7 @@ export interface EmployeeAnalyticsItem {
   position: string;
   facebook_account?: string | null;
   tiktok_account?: string | null;
+  accounts?: AccountActivity[];
   total_reactions: number;
   total_comments: number;
   total_shares: number;

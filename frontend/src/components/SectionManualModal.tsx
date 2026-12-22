@@ -122,7 +122,7 @@ const SECTIONS_DATA: SectionInfo[] = [
       },
     ],
     tips: [
-      'Este panel es invisible para analistas y personal regular; solo tienen acceso el Director / Autoridad y el Administrador del Sistema.',
+      'Este panel es invisible para operadores y personal regular; solo tienen acceso el Director / Autoridad y el Administrador del Sistema.',
       'Sirve como instrumento de gestión y articulación, permitiendo felicitar a las secretarías comprometidas y exigir mayor trabajo a las rezagadas.',
     ],
   },
@@ -351,7 +351,7 @@ const SECTIONS_DATA: SectionInfo[] = [
       {
         title: '1. Crear usuarios que accederán al sistema',
         description:
-          'Haz clic en "Nuevo Usuario", ingresa su correo institucional y asígnale su rol: Administrador del Sistema, Director / Autoridad, Responsable de Comunicación, Analista de Monitoreo, Auditor o Consulta.',
+          'Haz clic en "Nuevo Usuario", ingresa su correo institucional y elige su rol: Operador de Monitoreo (trabajo diario), Director / Autoridad (supervisión) o Administrador del Sistema (configuración). Cada usuario tiene un solo rol.',
       },
       {
         title: '2. Delimitar el ámbito de trabajo',

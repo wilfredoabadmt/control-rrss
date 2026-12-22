@@ -93,6 +93,8 @@ async def update_social_username(
     try:
         account = await SocialAccountService.update_username(db, account_id, req.new_username, current_user)
         return SocialAccountResponse.model_validate(account)
+    except ValidationException as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.message) from e
     except EntityNotFoundException as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=e.message) from e
 
@@ -137,7 +139,7 @@ async def list_employee_social_accounts(
 async def create_institutional_account(
     acc_in: InstitutionalAccountCreate,
     db: AsyncSession = Depends(get_async_db),
-    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.COMMUNICATIONS_LEAD)),
+    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.COMMUNICATIONS_LEAD, UserRole.ANALYST)),
 ):
     """Registra una página o canal institucional del GAMEA (REQ-PUB-001)."""
     acc = await SocialAccountService.create_institutional_account(db, acc_in, current_user)

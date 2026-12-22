@@ -95,7 +95,7 @@ export const USER_ROLE_LABELS: Record<string, string> = {
   SUPER_ADMIN: 'Administrador del Sistema',
   DIRECTOR: 'Director / Autoridad',
   COMMUNICATIONS_LEAD: 'Responsable de Comunicación',
-  ANALYST: 'Analista de Monitoreo',
+  ANALYST: 'Operador de Monitoreo',
 };
 
 export const AUDIT_ACTION_LABELS: Record<string, string> = {

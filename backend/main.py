@@ -131,6 +131,10 @@ async def lifespan(app: FastAPI):
                         await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_employees_org_unit_status ON employees(organizational_unit_id, status);"))
                         await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_interactions_pub_type ON interactions(publication_id, interaction_type);"))
                         await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_verifications_emp_status ON verifications(employee_id, verification_status);"))
+                        # Varias cuentas de una misma red por funcionario (ver migración 0011)
+                        await conn.execute(text("ALTER TABLE social_accounts DROP CONSTRAINT IF EXISTS uq_employee_platform_account;"))
+                        await conn.execute(text("ALTER TABLE interactions ADD COLUMN IF NOT EXISTS social_account_id UUID REFERENCES social_accounts(id) ON DELETE SET NULL;"))
+                        await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_interactions_social_account_id ON interactions(social_account_id);"))
                     else:
                         for _sql_col in (
                             "ALTER TABLE users ADD COLUMN assigned_direction VARCHAR(200)",
@@ -145,6 +149,8 @@ async def lifespan(app: FastAPI):
                             "CREATE INDEX IF NOT EXISTS ix_org_units_parent_id ON organizational_units(parent_id)",
                             "CREATE INDEX IF NOT EXISTS ix_org_units_name ON organizational_units(name)",
                             "CREATE INDEX IF NOT EXISTS ix_employees_org_unit_status ON employees(organizational_unit_id, status)",
+                            "ALTER TABLE interactions ADD COLUMN social_account_id UUID",
+                            "CREATE INDEX IF NOT EXISTS ix_interactions_social_account_id ON interactions(social_account_id)",
                         ):
                             with suppress(Exception):
                                 await conn.execute(text(_sql_col))

@@ -7,6 +7,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
+from modules.employees.schemas import EmployeeSocialAccountResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -65,9 +66,13 @@ class MonitoredPersonCreate(BaseModel):
     department: str = Field(default="Secretaría Municipal Central", max_length=150)
     position: str = Field(default="Funcionario Municipal", max_length=150)
     email: str | None = Field(default=None, max_length=150)
-    facebook_account: str | None = Field(default=None, max_length=100, description="@handle, username o ID de Facebook")
+    facebook_account: str | None = Field(
+        default=None, max_length=1000, description="@handle, username o ID de Facebook; varias separadas por ';'"
+    )
     facebook_profile_url: str | None = Field(default=None, max_length=255)
-    tiktok_account: str | None = Field(default=None, max_length=100, description="@handle o username de TikTok")
+    tiktok_account: str | None = Field(
+        default=None, max_length=1000, description="@handle o username de TikTok; varias separadas por ';'"
+    )
     tiktok_profile_url: str | None = Field(default=None, max_length=255)
 
 
@@ -98,6 +103,9 @@ class MonitoredPersonResponse(BaseModel):
     facebook_profile_url: str | None
     tiktok_account: str | None
     tiktok_profile_url: str | None
+    social_accounts: list[EmployeeSocialAccountResponse] = Field(
+        default_factory=list, description="Todas las cuentas vigentes, la principal de cada red primero"
+    )
     status: str
     created_at: datetime
 
@@ -124,6 +132,29 @@ class RunSyncResponse(BaseModel):
     details: str
 
 
+class PostAccountActivity(BaseModel):
+    """Lo que hizo una de las cuentas del funcionario en una publicación."""
+
+    account_id: uuid.UUID | None = Field(default=None, description="None si no consta con cuál de sus cuentas interactuó")
+    username: str | None = None
+    reaction_type: str | None = None
+    comment_text: str | None = None
+    comment_created_at: datetime | None = None
+    shared: bool = False
+
+
+class AccountActivityTotals(BaseModel):
+    """Totales de una cuenta. La suma de todas las cuentas es el total del funcionario."""
+
+    account_id: uuid.UUID | None = Field(default=None, description="None si no consta con cuál de sus cuentas interactuó")
+    platform: str
+    username: str | None = None
+    profile_url: str | None = None
+    total_reactions: int = 0
+    total_comments: int = 0
+    total_shares: int = 0
+
+
 class ActivityMatrixPersonPost(BaseModel):
     publication_id: uuid.UUID
     platform: str
@@ -139,6 +170,7 @@ class ActivityMatrixPersonPost(BaseModel):
     epistemic_status_display: str
     capture_source: str | None = Field(default=None, description="Origen de la captura: EXTENSION_AUTO_CAPTURE, SCRAPER, MANUAL, BATCH_PARSE")
     capture_method: str | None = Field(default=None, description="Método: POLLING, MANUAL_IMPORT, EXTENSION_AUTO_CAPTURE, BATCH_PARSE")
+    accounts: list[PostAccountActivity] = Field(default_factory=list, description="Desglose por cuenta con actividad")
 
 
 class ActivityMatrixRow(BaseModel):
@@ -152,6 +184,7 @@ class ActivityMatrixRow(BaseModel):
     total_comments: int
     total_shares: int = Field(default=0, description="Total de veces que compartió")
     has_participated: bool
+    accounts: list[AccountActivityTotals] = Field(default_factory=list, description="Desglose por cuenta")
     posts: list[ActivityMatrixPersonPost]
 
 

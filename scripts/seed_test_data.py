@@ -345,7 +345,7 @@ async def get_or_create_employee(db, emp_data, fb_platform):
         SocialAccount.employee_id == emp.employee_id,
         SocialAccount.platform_id == fb_platform.id,
     )
-    sa = (await db.execute(stmt_sa)).scalar_one_or_none()
+    sa = (await db.execute(stmt_sa.order_by(SocialAccount.created_at))).scalars().first()
     if not sa:
         sa = SocialAccount(
             employee_id=emp.employee_id,

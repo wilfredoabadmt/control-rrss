@@ -33,6 +33,7 @@ from core.logging_config import get_correlation_id
 from core.security.encryption import decrypt_field, encrypt_field, hash_blind_index
 from fastapi import HTTPException, status
 from modules.employees.models import Employee, OrganizationalUnit, Position
+from modules.employees.schemas import EmployeeSocialAccountResponse
 from modules.iam.models import User
 from modules.interactions.matcher import InteractionMatcher, MatchStatus
 from modules.interactions.models import Interaction
@@ -40,6 +41,7 @@ from modules.interactions.processor import InteractionProcessor
 from modules.interactions.schemas import InteractionCreate
 from modules.monitoring.models import ExternalSyncJob, SocialConnectorConfig
 from modules.monitoring.schemas import (
+    AccountActivityTotals,
     ActivityMatrixPersonPost,
     ActivityMatrixResponse,
     ActivityMatrixRow,
@@ -70,6 +72,7 @@ from modules.monitoring.schemas import (
     MonitoredPersonBulkImportResponse,
     MonitoredPersonCreate,
     MonitoredPersonResponse,
+    PostAccountActivity,
     RunSyncRequest,
     RunSyncResponse,
     TestConnectionRequest,
@@ -89,6 +92,7 @@ from modules.shared.enums import (
     UserRole,
     VerificationStatus,
 )
+from modules.shared.exceptions import ValidationException
 from modules.shared.name_matching import (
     EmployeeNameMatcher,
     _employee_variants,
@@ -96,6 +100,15 @@ from modules.shared.name_matching import (
     extract_social_handle,
     normalize_name,
     score_candidate,
+)
+from modules.social_accounts.accounts import (
+    AccountBook,
+    EmployeeAccounts,
+    InteractionAccounts,
+    active_accounts_by_employee,
+    parse_account,
+    payload_profile_url,
+    split_accounts,
 )
 from modules.social_accounts.models import SocialAccount, SocialPlatform
 from modules.verification.models import Verification
@@ -165,6 +178,7 @@ class _MatrixInteraction:
     captured_at: datetime | None
     capture_method: str | None
     raw_payload_ref: str | None
+    social_account_id: uuid.UUID | None
     verifications: list[tuple[str | None, str]] = field(default_factory=list)
     author_keys: tuple[str, ...] = ()
     name_keys: tuple[str, ...] = ()
@@ -246,6 +260,7 @@ async def _get_interactions_by_publication(db: AsyncSession) -> dict[uuid.UUID, 
                 Interaction.captured_at,
                 Interaction.capture_method,
                 Interaction.raw_payload_ref,
+                Interaction.social_account_id,
             ).order_by(Interaction.created_at, Interaction.id)
         ):
             item = _MatrixInteraction(*row, verifications=verifications.get(row[0], []))
@@ -281,14 +296,14 @@ async def _auto_verify_interactions(db: AsyncSession, unverified: list[_MatrixIn
         _unmatched_authors = (roster, set())
     discarded = _unmatched_authors[1]
 
-    matched: dict[uuid.UUID, tuple[_MatrixInteraction, Employee]] = {}
+    matched: dict[uuid.UUID, tuple[_MatrixInteraction, Employee, SocialAccount | None]] = {}
     for it in unverified:
         author = (it.platform_id, it.external_author_id, it.external_author_name)
         if author in discarded:
             continue
         result = await InteractionMatcher.match_interaction(db, it, context=context)
         if result.status == MatchStatus.MATCHED and result.employee:
-            matched[it.id] = (it, result.employee)
+            matched[it.id] = (it, result.employee, result.social_account)
         else:
             discarded.add(author)
     if not matched:
@@ -304,7 +319,9 @@ async def _auto_verify_interactions(db: AsyncSession, unverified: list[_MatrixIn
             .options(selectinload(Interaction.verifications))
         )
         for interaction in (await db.execute(stmt)).scalars().all():
-            it, emp = matched[interaction.id]
+            it, emp, account = matched[interaction.id]
+            if account:
+                interaction.social_account_id = it.social_account_id = account.id
             interaction.data_origin_type = DataOriginType.EMPLOYEE_INTERACTION_OFFICIAL.value
             ver = Verification(
                 interaction_id=interaction.id,
@@ -321,6 +338,93 @@ async def _auto_verify_interactions(db: AsyncSession, unverified: list[_MatrixIn
         await db.flush()
     except Exception:
         pass
+
+
+def _joined_accounts(row: ActivityMatrixRow, platform_name: str) -> str:
+    return "; ".join(a.username for a in row.accounts if a.platform == platform_name and a.username) or "-"
+
+
+def _joined_activity(post: ActivityMatrixPersonPost, field_name: str) -> str | None:
+    """Valor de la publicación; si actuaron varias cuentas, el de cada una con su nombre."""
+    found = [(a.username or "sin identificar", value) for a in post.accounts if (value := getattr(a, field_name))]
+    if len(found) > 1:
+        return "; ".join(f"{username}: {value}" for username, value in found)
+    return getattr(post, field_name)
+
+
+def _merge_unidentified(by_account: dict[uuid.UUID | None, PostAccountActivity]) -> list[PostAccountActivity]:
+    """
+    Actividad por cuenta de una publicación. Lo que no consta con qué cuenta se hizo solo cuenta si
+    ninguna cuenta identificada hizo lo mismo: puede ser la misma reacción leída por otra vía.
+    """
+    unknown = by_account.pop(None, None)
+    known = list(by_account.values())
+    if unknown:
+        if any(a.reaction_type for a in known):
+            unknown.reaction_type = None
+        if any(a.comment_text for a in known):
+            unknown.comment_text = unknown.comment_created_at = None
+        if any(a.shared for a in known):
+            unknown.shared = False
+        known.append(unknown)
+    return [a for a in known if a.reaction_type or a.comment_text or a.shared]
+
+
+async def _find_employee_interaction(
+    db: AsyncSession,
+    pub: Publication,
+    accounts: InteractionAccounts,
+    employee_id: str,
+    account: SocialAccount | None,
+    base_ext_id: str,
+    *,
+    comments: bool,
+) -> tuple[Interaction | None, str]:
+    """
+    Registro previo de esa cuenta en la publicación y el identificador a usar si hay que crearlo.
+    Con una sola cuenta el funcionario tiene un registro por publicación; con varias, uno por cuenta.
+    """
+    comment_types = ["COMMENT", "REPLY"]
+    stmt = (
+        select(Interaction)
+        .where(
+            Interaction.publication_id == pub.id,
+            or_(
+                Interaction.external_interaction_id == base_ext_id,
+                and_(
+                    Interaction.external_author_id == employee_id[:100],
+                    Interaction.interaction_type.in_(comment_types)
+                    if comments
+                    else Interaction.interaction_type.notin_(comment_types),
+                ),
+            ),
+        )
+        .order_by(Interaction.created_at, Interaction.id)
+    )
+    rows = list((await db.execute(stmt)).scalars().all())
+    if not accounts.has_several(employee_id) and (
+        account is None or not rows or any(row.social_account_id in (None, account.id) for row in rows)
+    ):
+        own = next((row for row in rows if account and row.social_account_id == account.id), None)
+        shared = next((row for row in rows if row.social_account_id is None), None)
+        return own or shared or (rows[0] if rows else None), base_ext_id
+
+    unlabelled: list[Interaction] = []
+    for row in rows:
+        owner_id = row.social_account_id
+        url = payload_profile_url(row.raw_payload_ref)
+        if owner_id is None:
+            owner = accounts.resolve(employee_id, author_name=row.external_author_name, profile_url=url)
+            owner_id = owner.id if owner else None
+        if owner_id is None and (account is None or not url):
+            unlabelled.append(row)
+        elif account and owner_id == account.id:
+            return row, base_ext_id
+    if unlabelled:
+        return unlabelled[0], base_ext_id
+    if all(row.external_interaction_id != base_ext_id for row in rows):
+        return None, base_ext_id
+    return None, f"{base_ext_id[:87]}_{account.id.hex[:12] if account else 'otra'}"
 
 
 def clear_activity_matrix_cache():
@@ -1155,33 +1259,24 @@ class MonitoringHubService:
 
         employees = list((await db.execute(stmt)).scalars().all())
 
-        # Cargar cuentas sociales activas
-        stmt_accounts = (
-            select(SocialAccount)
-            .where(
-                or_(
-                    SocialAccount.binding_status.in_(
-                        [BindingStatus.ACTIVE.value, "ACTIVO", "active", "activo", "Active", "Activo"]
-                    ),
-                    SocialAccount.binding_status.is_(None),
-                )
-            )
-            .options(selectinload(SocialAccount.platform))
-        )
-        accounts = list((await db.execute(stmt_accounts)).scalars().all())
-
-        # Indexar por employee_id y plataforma
-        accounts_map: dict[str, dict[str, SocialAccount]] = {}
-        for acc in accounts:
-            if acc.employee_id not in accounts_map:
-                accounts_map[acc.employee_id] = {}
-            if acc.platform:
-                accounts_map[acc.employee_id][acc.platform.name.upper()] = acc
+        accounts_map = await active_accounts_by_employee(db)
+        platform_names = {pid: name.upper() for pid, name in await db.execute(select(SocialPlatform.id, SocialPlatform.name))}
 
         result: list[MonitoredPersonResponse] = []
         for emp in employees:
-            fb_acc = accounts_map.get(emp.employee_id, {}).get("FACEBOOK")
-            tt_acc = accounts_map.get(emp.employee_id, {}).get("TIKTOK")
+            primary: dict[str, SocialAccount] = {}
+            social_accounts: list[EmployeeSocialAccountResponse] = []
+            for acc in accounts_map.get(emp.employee_id, ()):
+                name = platform_names.get(acc.platform_id, "")
+                is_primary = primary.setdefault(name, acc) is acc
+                social_accounts.append(
+                    EmployeeSocialAccountResponse(
+                        id=acc.id, platform=name, username=acc.current_username,
+                        profile_url=acc.profile_url, is_primary=is_primary,
+                    )
+                )
+            fb_acc = primary.get("FACEBOOK")
+            tt_acc = primary.get("TIKTOK")
 
             result.append(
                 MonitoredPersonResponse(
@@ -1196,6 +1291,7 @@ class MonitoringHubService:
                     facebook_profile_url=fb_acc.profile_url if fb_acc else None,
                     tiktok_account=tt_acc.current_username if tt_acc else None,
                     tiktok_profile_url=tt_acc.profile_url if tt_acc else None,
+                    social_accounts=social_accounts,
                     status=emp.status,
                     created_at=emp.created_at,
                 )
@@ -1265,65 +1361,25 @@ class MonitoringHubService:
             emp.status = EmployeeStatus.ACTIVE.value
             await db.flush()
 
-        # 4. Vincular cuenta Facebook si se suministró
-        if p.facebook_account and p.facebook_account.strip():
-            stmt_fb_plat = select(SocialPlatform).where(
-                SocialPlatform.name == SocialPlatformType.FACEBOOK.value
-            )
-            fb_plat = (await db.execute(stmt_fb_plat)).scalar_one_or_none()
-            if fb_plat:
-                fb_handle = p.facebook_account.strip().lstrip("@")
-                stmt_fb_acc = select(SocialAccount).where(
-                    SocialAccount.employee_id == ci_clean,
-                    SocialAccount.platform_id == fb_plat.id,
+        # 4. Vincular cuentas: una sola corrige la principal; varias se agregan a las ya registradas
+        for platform_name, value, profile_url in (
+            (SocialPlatformType.FACEBOOK.value, p.facebook_account, p.facebook_profile_url),
+            (SocialPlatformType.TIKTOK.value, p.tiktok_account, p.tiktok_profile_url),
+        ):
+            values = split_accounts(value)
+            if not values:
+                continue
+            is_tiktok = platform_name == SocialPlatformType.TIKTOK.value
+            book = await AccountBook.load(db, platform_name)
+            if len(values) == 1:
+                await book.set_primary(
+                    ci_clean, values[0], profile_url=profile_url, at_sign=is_tiktok, user_id=str(current_user.id)
                 )
-                fb_acc = (await db.execute(stmt_fb_acc)).scalar_one_or_none()
-                if fb_acc:
-                    fb_acc.current_username = fb_handle
-                    # Un alias con espacios no es una dirección: se conserva el enlace registrado
-                    if p.facebook_profile_url or not (fb_acc.profile_url and re.search(r"\s", fb_handle)):
-                        fb_acc.profile_url = p.facebook_profile_url or f"https://facebook.com/{fb_handle}"
-                    fb_acc.binding_status = BindingStatus.ACTIVE.value
-                else:
-                    fb_acc = SocialAccount(
-                        employee_id=ci_clean,
-                        platform_id=fb_plat.id,
-                        current_username=fb_handle,
-                        profile_url=p.facebook_profile_url or f"https://facebook.com/{fb_handle}",
-                        binding_status=BindingStatus.ACTIVE.value,
-                    )
-                    db.add(fb_acc)
-                await db.flush()
-
-        # 5. Vincular cuenta TikTok si se suministró
-        if p.tiktok_account and p.tiktok_account.strip():
-            stmt_tt_plat = select(SocialPlatform).where(
-                SocialPlatform.name == SocialPlatformType.TIKTOK.value
-            )
-            tt_plat = (await db.execute(stmt_tt_plat)).scalar_one_or_none()
-            if tt_plat:
-                tt_handle = p.tiktok_account.strip()
-                if not tt_handle.startswith("@"):
-                    tt_handle = f"@{tt_handle}"
-                stmt_tt_acc = select(SocialAccount).where(
-                    SocialAccount.employee_id == ci_clean,
-                    SocialAccount.platform_id == tt_plat.id,
-                )
-                tt_acc = (await db.execute(stmt_tt_acc)).scalar_one_or_none()
-                if tt_acc:
-                    tt_acc.current_username = tt_handle
-                    tt_acc.profile_url = p.tiktok_profile_url or f"https://tiktok.com/{tt_handle}"
-                    tt_acc.binding_status = BindingStatus.ACTIVE.value
-                else:
-                    tt_acc = SocialAccount(
-                        employee_id=ci_clean,
-                        platform_id=tt_plat.id,
-                        current_username=tt_handle,
-                        profile_url=p.tiktok_profile_url or f"https://tiktok.com/{tt_handle}",
-                        binding_status=BindingStatus.ACTIVE.value,
-                    )
-                    db.add(tt_acc)
-                await db.flush()
+                continue
+            for item in values:
+                username, url = parse_account(platform_name, item)
+                if username:
+                    await book.add(ci_clean, f"@{username}" if is_tiktok else username, url)
 
         await record_audit_event(
             db=db,
@@ -1449,6 +1505,10 @@ class MonitoringHubService:
                 else:
                     created += 1
             except Exception as e:
+                # La fila rechazada no debe quedar a medias ni guardarse con la siguiente
+                await db.rollback()
+                if current_user in db:
+                    await db.refresh(current_user)
                 failed += 1
                 errors.append(f"Error procesando CI {item_data.get('ci')}: {str(e)}")
 
@@ -1957,6 +2017,8 @@ class MonitoringHubService:
                     match_res = await InteractionMatcher.match_interaction(db, interaction)
                     if match_res.status == MatchStatus.MATCHED:
                         matched_interactions += 1
+                        if match_res.social_account:
+                            interaction.social_account_id = match_res.social_account.id
                         interaction.data_origin_type = DataOriginType.EMPLOYEE_INTERACTION_OFFICIAL.value
 
                         # Crear o actualizar verificación canónica (DATO_CONFIRMADO)
@@ -2115,7 +2177,7 @@ class MonitoringHubService:
             q = search.strip().lower()
             audience = [
                 a for a in audience
-                if q in a.full_name.lower() or q in a.ci.lower() or (a.facebook_account and q in a.facebook_account.lower()) or (a.tiktok_account and q in a.tiktok_account.lower())
+                if q in a.full_name.lower() or q in a.ci.lower() or any(q in acc.username.lower() for acc in a.social_accounts)
             ]
 
         # 2. Obtener publicaciones evaluadas
@@ -2263,6 +2325,13 @@ class MonitoringHubService:
             for pub in publications
         }
 
+        # Cuentas de cada funcionario por red, para saber con cuál hizo cada interacción
+        accounts_by_emp_platform: dict[tuple[str, uuid.UUID], list[SocialAccount]] = {}
+        for emp_id, emp_accounts in (await active_accounts_by_employee(db)).items():
+            for acc in emp_accounts:
+                accounts_by_emp_platform.setdefault((emp_id, acc.platform_id), []).append(acc)
+        resolvers: dict[tuple[str, uuid.UUID], EmployeeAccounts] = {}
+
         # 4. Construir filas de la matriz
         rows: list[ActivityMatrixRow] = []
         total_reactions_all = 0
@@ -2283,10 +2352,19 @@ class MonitoringHubService:
             last_name_clean = aud.last_name.strip().split()[0] if aud.last_name else ""
             norm_first_last = _clean_n(f"{first_name_clean} {last_name_clean}")
 
-            clean_fb = aud.facebook_account.lstrip("@").lower().strip() if aud.facebook_account else ""
-            handle_fb = extract_social_handle(aud.facebook_account).lower().strip() if aud.facebook_account else ""
-            clean_tt = aud.tiktok_account.lstrip("@").lower().strip() if aud.tiktok_account else ""
-            handle_tt = extract_social_handle(aud.tiktok_account).lower().strip() if aud.tiktok_account else ""
+            account_keys: dict[str, None] = {}
+            for acc_item in aud.social_accounts:
+                account_keys[acc_item.username.lstrip("@").lower().strip()] = None
+                account_keys[extract_social_handle(acc_item.username).lower().strip()] = None
+            account_totals = {
+                (acc_item.platform, acc_item.id): AccountActivityTotals(
+                    account_id=acc_item.id,
+                    platform=acc_item.platform,
+                    username=acc_item.username,
+                    profile_url=acc_item.profile_url,
+                )
+                for acc_item in aud.social_accounts
+            }
             emp_ci_clean = aud.ci.strip().lower()
 
             emp_dict = {
@@ -2301,8 +2379,8 @@ class MonitoringHubService:
                 by_emp_id.get(emp_ci_clean),
                 by_author_id.get(emp_ci_clean),
             ]
-            # B. Cuenta de Facebook / TikTok (raw y handle extraído)
-            for account_key in dict.fromkeys((clean_fb, handle_fb, clean_tt, handle_tt)):
+            # B. Todas sus cuentas de Facebook / TikTok (raw y handle extraído)
+            for account_key in account_keys:
                 if account_key:
                     sources += [by_author_id.get(account_key), by_name.get(_clean_n(account_key))]
             # C. Variantes de nombres bolivianos (nombre completo, 1er o 2do nombre + apellidos)
@@ -2326,23 +2404,45 @@ class MonitoringHubService:
                 verif_status = "NOT_FOUND"
                 capture_source_found: str | None = None
 
+                resolver_key = (aud.ci, pub.platform_id)
+                resolver = resolvers.get(resolver_key)
+                if resolver is None:
+                    resolver = resolvers[resolver_key] = EmployeeAccounts(
+                        pub.platform.name if pub.platform else "FACEBOOK",
+                        accounts_by_emp_platform.get(resolver_key, []),
+                    )
+                activity_by_account: dict[uuid.UUID | None, PostAccountActivity] = {}
+
                 for m in matched_for_pub:
+                    account_id = m.social_account_id
+                    if account_id is None:
+                        account = resolver.resolve(
+                            m.external_author_id, m.external_author_name, payload_profile_url(m.raw_payload_ref)
+                        )
+                        account_id = account.id if account else None
+                    activity = activity_by_account.setdefault(account_id, PostAccountActivity(account_id=account_id))
+
                     # Reacción
                     if m.reaction_type:
                         reaction_found = m.reaction_type
                     elif m.interaction_type in ["LIKE", "REACTION", "LOVE", "CARE", "HAHA", "WOW"]:
                         reaction_found = m.interaction_type
+                    if m.reaction_type or m.interaction_type in ["LIKE", "REACTION", "LOVE", "CARE", "HAHA", "WOW"]:
+                        activity.reaction_type = reaction_found
 
                     # Comentario
                     if m.interaction_type in ["COMMENT", "REPLY"] or m.content_text:
                         comment_found = m.content_text or "(Comentario registrado)"
                         comment_date = m.external_created_at or m.captured_at
+                        activity.comment_text = comment_found
+                        activity.comment_created_at = comment_date
 
                     # Compartido
-                    if m.interaction_type in ["SHARE", "RETWEET", "REPOST"]:
+                    if m.interaction_type in ["SHARE", "RETWEET", "REPOST"] or (
+                        m.raw_payload_ref and '"shared": true' in m.raw_payload_ref.lower()
+                    ):
                         shared_found = True
-                    elif m.raw_payload_ref and '"shared": true' in m.raw_payload_ref.lower():
-                        shared_found = True
+                        activity.shared = True
 
                     # Estado epistémico
                     if m.verifications:
@@ -2372,16 +2472,32 @@ class MonitoringHubService:
                 if not reaction_found and not comment_found and not shared_found:
                     if verif_status in ["CONFIRMED", "DECLARED_CONFIRMED", "VERIFIED_AUTOMATIC", "VERIFIED_MANUAL"]:
                         reaction_found = "LIKE"
+                        next(iter(activity_by_account.values())).reaction_type = "LIKE"
 
-                if reaction_found:
-                    person_reactions += 1
-                    person_reactions_by_type[reaction_found] = (
-                        person_reactions_by_type.get(reaction_found, 0) + 1
-                    )
-                if comment_found:
-                    person_comments += 1
-                if shared_found:
-                    person_shares += 1
+                # Cada cuenta suma una reacción, un comentario y un compartido por publicación
+                post_accounts = _merge_unidentified(activity_by_account)
+                platform_key = pub.platform.name if pub.platform else "FACEBOOK"
+                for activity in post_accounts:
+                    totals = account_totals.get((platform_key, activity.account_id))
+                    if totals is None:
+                        # Cuenta sin identificar, o retirada de la ficha después de la interacción
+                        activity.account_id = None
+                        totals = account_totals.setdefault(
+                            (platform_key, None), AccountActivityTotals(platform=platform_key)
+                        )
+                    activity.username = totals.username
+                    if activity.reaction_type:
+                        person_reactions += 1
+                        totals.total_reactions += 1
+                        person_reactions_by_type[activity.reaction_type] = (
+                            person_reactions_by_type.get(activity.reaction_type, 0) + 1
+                        )
+                    if activity.comment_text:
+                        person_comments += 1
+                        totals.total_comments += 1
+                    if activity.shared:
+                        person_shares += 1
+                        totals.total_shares += 1
 
                 has_post_activity = bool(
                     reaction_found
@@ -2413,6 +2529,7 @@ class MonitoringHubService:
                         epistemic_status_display=epistemic_display,
                         capture_source=capture_source_found,
                         capture_method=capture_source_found,  # Using same value for backwards compatibility
+                        accounts=post_accounts,
                     )
                 )
 
@@ -2460,6 +2577,7 @@ class MonitoringHubService:
                     total_comments=person_comments,
                     total_shares=person_shares,
                     has_participated=has_participated,
+                    accounts=list(account_totals.values()),
                     posts=aud_posts,
                 )
             )
@@ -2893,8 +3011,8 @@ class MonitoringHubService:
             "Nombres y Apellidos",
             "Unidad Organizacional",
             "Cargo Institucional",
-            "Cuenta Facebook",
-            "Cuenta TikTok",
+            "Cuentas Facebook",
+            "Cuentas TikTok",
             "Plataforma Post",
             "Publicación Institucional",
             "Reacción (Like)",
@@ -2911,14 +3029,16 @@ class MonitoringHubService:
 
         current_row = 2
         for r in matrix_data.rows:
+            facebook_accounts = _joined_accounts(r, "FACEBOOK")
+            tiktok_accounts = _joined_accounts(r, "TIKTOK")
             if not r.posts:
                 # Fila sin publicaciones
                 ws2.cell(row=current_row, column=1, value=r.employee_id)
                 ws2.cell(row=current_row, column=2, value=r.full_name)
                 ws2.cell(row=current_row, column=3, value=r.department)
                 ws2.cell(row=current_row, column=4, value=r.position)
-                ws2.cell(row=current_row, column=5, value=r.facebook_handle or "-")
-                ws2.cell(row=current_row, column=6, value=r.tiktok_handle or "-")
+                ws2.cell(row=current_row, column=5, value=facebook_accounts)
+                ws2.cell(row=current_row, column=6, value=tiktok_accounts)
                 ws2.cell(row=current_row, column=7, value="-")
                 ws2.cell(row=current_row, column=8, value="Sin publicaciones en el rango")
                 ws2.cell(row=current_row, column=9, value="-")
@@ -2935,13 +3055,13 @@ class MonitoringHubService:
                     ws2.cell(row=current_row, column=2, value=r.full_name)
                     ws2.cell(row=current_row, column=3, value=r.department)
                     ws2.cell(row=current_row, column=4, value=r.position)
-                    ws2.cell(row=current_row, column=5, value=r.facebook_handle or "-")
-                    ws2.cell(row=current_row, column=6, value=r.tiktok_handle or "-")
+                    ws2.cell(row=current_row, column=5, value=facebook_accounts)
+                    ws2.cell(row=current_row, column=6, value=tiktok_accounts)
                     ws2.cell(row=current_row, column=7, value=p.platform)
                     ws2.cell(row=current_row, column=8, value=p.post_title)
-                    ws2.cell(row=current_row, column=9, value=p.reaction_type or "SIN REACCIÓN")
+                    ws2.cell(row=current_row, column=9, value=_joined_activity(p, "reaction_type") or "SIN REACCIÓN")
                     ws2.cell(row=current_row, column=10, value="SÍ" if p.shared else "NO")
-                    ws2.cell(row=current_row, column=11, value=p.comment_text or "SIN COMENTARIO")
+                    ws2.cell(row=current_row, column=11, value=_joined_activity(p, "comment_text") or "SIN COMENTARIO")
 
                     c_part = ws2.cell(row=current_row, column=12, value="SÍ" if (p.reaction_type or p.comment_text or p.shared) else "NO")
                     if p.reaction_type or p.comment_text or p.shared:
@@ -2955,8 +3075,31 @@ class MonitoringHubService:
 
                     current_row += 1
 
+        # -------------------------------------------------------------
+        # Hoja 3: Totales por cuenta (la suma de cada funcionario coincide con su total)
+        # -------------------------------------------------------------
+        ws3 = wb.create_sheet(title="Detalle por Cuenta")
+        account_headers = [
+            "C.I. / ID", "Nombres y Apellidos", "Red Social", "Cuenta", "Reacciones", "Comentarios", "Compartidos",
+        ]
+        for col_idx, h in enumerate(account_headers, 1):
+            c = ws3.cell(row=1, column=col_idx, value=h)
+            c.fill = sub_fill
+            c.font = font_header
+            c.alignment = Alignment(horizontal="center", vertical="center")
+        for r in matrix_data.rows:
+            for acc in r.accounts:
+                ws3.append([
+                    r.employee_id, r.full_name, acc.platform, acc.username or "Cuenta sin identificar",
+                    acc.total_reactions, acc.total_comments, acc.total_shares,
+                ])
+        for cells in ws3.iter_rows(min_row=2):
+            for cell in cells:
+                cell.font = font_normal
+                cell.border = thin_border
+
         # Autoajustar ancho de columnas
-        for ws in [ws1, ws2]:
+        for ws in [ws1, ws2, ws3]:
             for col_cells in ws.columns:
                 max_len = max(len(str(cell.value or "")) for cell in col_cells)
                 col_letter = get_column_letter(col_cells[0].column)
@@ -3016,37 +3159,18 @@ class MonitoringHubService:
         emp_key = employee.employee_id
         author_display = f"{employee.first_name} {employee.last_name}".strip()
 
-        # Si se suministró cuenta de Facebook, registrarla/vincularla
+        # Si se suministró cuenta de Facebook, vincularla sin reemplazar las demás de la ficha
+        declared_account: SocialAccount | None = None
         if req.facebook_account and req.facebook_account.strip():
-            fb_handle = req.facebook_account.strip().lstrip("@")
-            stmt_plat = select(SocialPlatform).where(SocialPlatform.name == "FACEBOOK")
-            fb_plat = (await db.execute(stmt_plat)).scalar_one_or_none()
-            if fb_plat and employee:
-                stmt_sa = select(SocialAccount).where(
-                    SocialAccount.employee_id == employee.employee_id,
-                    SocialAccount.platform_id == fb_plat.id,
-                )
-                sa = (await db.execute(stmt_sa)).scalar_one_or_none()
-                profile_link = (
-                    req.facebook_account.strip()
-                    if req.facebook_account.strip().startswith("http")
-                    else f"https://facebook.com/{fb_handle}"
-                )
-                if not sa:
-                    sa = SocialAccount(
-                        employee_id=employee.employee_id,
-                        platform_id=fb_plat.id,
-                        current_username=fb_handle,
-                        profile_url=profile_link,
-                        binding_status=BindingStatus.ACTIVE.value,
-                        verified_at=datetime.now(UTC),
-                    )
-                    db.add(sa)
-                else:
-                    sa.current_username = fb_handle
-                    sa.profile_url = profile_link
-                    sa.binding_status = BindingStatus.ACTIVE.value
-                    sa.verified_at = datetime.now(UTC)
+            try:
+                username, profile_url = parse_account("FACEBOOK", req.facebook_account)
+                if username:
+                    book = await AccountBook.load(db, "FACEBOOK")
+                    declared_account = await book.add(emp_key, username, profile_url)
+                    declared_account.verified_at = datetime.now(UTC)
+            except ValidationException as exc:
+                await db.rollback()
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=exc.message) from exc
 
         # Buscar si ya existe una interacción previa para esta publicación y funcionario
         manual_ext_id = f"manual_{pub.id}_{emp_key}"
@@ -3073,11 +3197,35 @@ class MonitoringHubService:
                 stmt_int_v = select(Interaction).where(Interaction.id == v_exist.interaction_id)
                 interaction = (await db.execute(stmt_int_v)).scalar_one_or_none()
 
+        # El formulario muestra la actividad de todas las cuentas juntas: lo que ya está registrado con
+        # otra de ellas se deja donde está, para no contarlo dos veces
+        reaction_type, comment_text, shared = req.reaction_type, req.comment_text, bool(req.shared)
+        if interaction:
+            siblings = (
+                (
+                    await db.execute(
+                        select(Interaction).where(
+                            Interaction.publication_id == pub.id,
+                            Interaction.id != interaction.id,
+                            Interaction.external_author_id == emp_key,
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            if reaction_type != interaction.reaction_type and any(s.reaction_type == reaction_type for s in siblings):
+                reaction_type = interaction.reaction_type
+            if comment_text != interaction.content_text and any(s.content_text == comment_text for s in siblings):
+                comment_text = interaction.content_text
+            if shared and any('"shared": true' in (s.raw_payload_ref or "").lower() for s in siblings):
+                shared = '"shared": true' in (interaction.raw_payload_ref or "").lower()
+
         payload_data = {
             "manual_audit": True,
-            "shared": bool(req.shared),
-            "reaction_type": req.reaction_type,
-            "comment_text": req.comment_text,
+            "shared": shared,
+            "reaction_type": reaction_type,
+            "comment_text": comment_text,
             "audited_by": current_user.email,
             "timestamp": datetime.now(UTC).isoformat(),
         }
@@ -3085,8 +3233,8 @@ class MonitoringHubService:
         if not interaction:
             interaction_type = (
                 "COMMENT"
-                if req.comment_text
-                else ("LIKE" if req.reaction_type else ("SHARE" if req.shared else "LIKE"))
+                if comment_text
+                else ("LIKE" if reaction_type else ("SHARE" if shared else "LIKE"))
             )
             interaction = Interaction(
                 publication_id=pub.id,
@@ -3096,8 +3244,8 @@ class MonitoringHubService:
                 external_post_id=pub.external_post_id,
                 external_author_id=emp_key,
                 external_author_name=author_display,
-                reaction_type=req.reaction_type,
-                content_text=req.comment_text,
+                reaction_type=reaction_type,
+                content_text=comment_text,
                 captured_at=datetime.now(UTC),
                 capture_method=CaptureMethod.MANUAL_IMPORT.value,
                 data_origin_type=DataOriginType.EMPLOYEE_INTERACTION_OFFICIAL.value,
@@ -3107,19 +3255,22 @@ class MonitoringHubService:
             db.add(interaction)
             await db.flush()
         else:
-            interaction.reaction_type = req.reaction_type
-            interaction.content_text = req.comment_text
-            
-            if req.comment_text:
+            interaction.reaction_type = reaction_type
+            interaction.content_text = comment_text
+
+            if comment_text:
                 interaction.interaction_type = "COMMENT"
-            elif req.reaction_type:
+            elif reaction_type:
                 interaction.interaction_type = "LIKE"
-            elif req.shared:
+            elif shared:
                 interaction.interaction_type = "SHARE"
-            else:
+            elif not (req.reaction_type or req.comment_text or req.shared):
                 interaction.interaction_type = "LIKE"
-            
+
             interaction.raw_payload_ref = _safe_raw_payload_ref(payload_data)
+
+        if declared_account and declared_account.platform_id == pub.platform_id and not interaction.social_account_id:
+            interaction.social_account_id = declared_account.id
 
         # Crear o actualizar Verificación formal
         stmt_ver = select(Verification).where(
@@ -3485,6 +3636,8 @@ class MonitoringHubService:
         employees, emp_by_id, emp_by_handle = await MonitoringHubService._load_active_employees_and_handles(db)
         known_aliases = await MonitoringHubService._load_known_aliases(db, emp_by_id, emp_by_handle)
         name_matcher = EmployeeNameMatcher(employees)
+        accounts = await InteractionAccounts.load(db, pub.platform_id, pub.platform.name if pub.platform else "FACEBOOK")
+        seen_accounts: set[tuple[str, uuid.UUID | None]] = set()
         matched_results: list[MatchedEmployeeItem] = []
         unmatched_names: list[str] = []
         ambiguous_names: list[str] = []
@@ -3538,27 +3691,20 @@ class MonitoringHubService:
                     unmatched_names.append(clean_name)
                 continue
 
-            if matched_emp.employee_id in seen_matched_emp_ids:
-                continue
-            seen_matched_emp_ids.add(matched_emp.employee_id)
-
             emp_ci = matched_emp.employee_id
+            account = accounts.resolve(emp_ci, author_name=clean_name, profile_url=profile_url)
+            account_key = (emp_ci, account.id if account and accounts.has_several(emp_ci) else None)
+            if account_key in seen_accounts:
+                continue
+            seen_accounts.add(account_key)
+
             emp_full = f"{matched_emp.first_name} {matched_emp.last_name}".strip()
             dept_name = matched_emp.organizational_unit.name if matched_emp.organizational_unit else "Sin Dirección"
             react_val = (cand_reaction or default_reaction or "LIKE").upper().strip()[:30]
 
-            ext_int_id = f"batch_{pub.id}_{emp_ci}"[:100]
-            stmt_int = select(Interaction).where(
-                Interaction.publication_id == pub.id,
-                or_(
-                    Interaction.external_interaction_id == ext_int_id,
-                    and_(
-                        Interaction.external_author_id == emp_ci[:100],
-                        Interaction.interaction_type.notin_(["COMMENT", "REPLY"]),
-                    ),
-                ),
+            interaction, ext_int_id = await _find_employee_interaction(
+                db, pub, accounts, emp_ci, account, f"batch_{pub.id}_{emp_ci}"[:100], comments=False
             )
-            interaction = (await db.execute(stmt_int)).scalars().first()
 
             payload_dict = {
                 "source": source_label,
@@ -3578,6 +3724,7 @@ class MonitoringHubService:
                     external_post_id=(pub.external_post_id or "")[:100] or None,
                     external_author_id=emp_ci[:100],
                     external_author_name=clean_name,
+                    social_account_id=account.id if account else None,
                     reaction_type=react_val,
                     captured_at=now_dt,
                     capture_method=CaptureMethod.EXTENSION_AUTO_CAPTURE.value,
@@ -3594,6 +3741,8 @@ class MonitoringHubService:
                     payload_dict["reaction_type"] = react_val
                 interaction.reaction_type = react_val
                 interaction.interaction_type = "LIKE"
+                if account:
+                    interaction.social_account_id = account.id
                 interaction.raw_payload_ref = _safe_raw_payload_ref(payload_dict)
 
             is_extension_source = "EXTENSION" in (source_label or "").upper()
@@ -3624,6 +3773,10 @@ class MonitoringHubService:
                 verification.verified_by_user_id = str(current_user.id)
                 verification.explanation = f"Reacción {react_val} actualizada y cruzada por {match_reason} por {current_user.email}."
 
+            # Con varias cuentas hay un registro por cuenta, pero el funcionario se informa una vez
+            if emp_ci in seen_matched_emp_ids:
+                continue
+            seen_matched_emp_ids.add(emp_ci)
             matched_results.append(
                 MatchedEmployeeItem(
                     employee_id=emp_ci,
@@ -3841,7 +3994,8 @@ class MonitoringHubService:
             seen_matched_emp_ids: set[str] = set()
             seen_citizen_ext_ids: dict[str, Interaction] = {}
             seen_citizen_hashes: set[str] = set()
-            emp_interactions_by_id: dict[str, Interaction] = {}
+            emp_interactions: dict[tuple[str, uuid.UUID | None], Interaction] = {}
+            accounts = await InteractionAccounts.load(db, pub.platform_id, pub.platform.name if pub.platform else "FACEBOOK")
 
             cid = get_correlation_id()
             now_dt = datetime.now(UTC)
@@ -3893,24 +4047,19 @@ class MonitoringHubService:
                     emp_full = f"{matched_emp.first_name} {matched_emp.last_name}".strip()
                     dept_name = matched_emp.organizational_unit.name if matched_emp.organizational_unit else "Sin Dirección"
 
+                    account = accounts.resolve(emp_ci, author_name=clean_author, profile_url=profile_url)
+                    account_key = (emp_ci, account.id if account and accounts.has_several(emp_ci) else None)
                     ext_int_id = f"batch_comm_{pub.id}_{emp_ci}"[:100]
-                    interaction = emp_interactions_by_id.get(emp_ci)
+                    interaction = emp_interactions.get(account_key)
                     if not interaction:
-                        stmt_int = select(Interaction).where(
-                            Interaction.publication_id == pub.id,
-                            or_(
-                                Interaction.external_interaction_id == ext_int_id,
-                                and_(
-                                    Interaction.external_author_id == emp_ci,
-                                    Interaction.interaction_type.in_(["COMMENT", "REPLY"]),
-                                ),
-                            ),
+                        interaction, ext_int_id = await _find_employee_interaction(
+                            db, pub, accounts, emp_ci, account, ext_int_id, comments=True
                         )
-                        interaction = (await db.execute(stmt_int)).scalars().first()
 
                     payload_dict = {
                         "source": "BATCH_COMMENT_PASTE",
                         "author_name": clean_author,
+                        **({"profile_url": profile_url[:90]} if profile_url and not account else {}),
                         "comment_text": comment_body,
                         "audited_by": current_user.email,
                         "timestamp": now_dt.isoformat(),
@@ -3926,6 +4075,7 @@ class MonitoringHubService:
                             external_post_id=(pub.external_post_id or "")[:100] or None,
                             external_author_id=emp_ci[:100],
                             external_author_name=clean_author,
+                            social_account_id=account.id if account else None,
                             content_text=comment_body or "(Comentario en publicación)",
                             captured_at=now_dt,
                             capture_method=CaptureMethod.MANUAL_IMPORT.value,
@@ -3939,10 +4089,12 @@ class MonitoringHubService:
                         interaction.content_text = comment_body or interaction.content_text
                         interaction.external_author_name = clean_author
                         interaction.interaction_type = "COMMENT"
+                        if account:
+                            interaction.social_account_id = account.id
                         interaction.raw_payload_ref = safe_payload_ref
                         await db.flush()
 
-                    emp_interactions_by_id[emp_ci] = interaction
+                    emp_interactions[account_key] = interaction
 
                     # Registrar o actualizar verificación
                     stmt_ver = select(Verification).where(
@@ -4166,7 +4318,8 @@ class MonitoringHubService:
             now_dt = datetime.now(UTC)
             seen_comment_emp_ids: set[str] = set()
             seen_citizen_hashes: set[str] = set()
-            emp_interactions_by_id: dict[str, Interaction] = {}
+            emp_interactions: dict[tuple[str, uuid.UUID | None], Interaction] = {}
+            accounts = await InteractionAccounts.load(db, pub.platform_id, pub.platform.name if pub.platform else "FACEBOOK")
 
             # La API de Meta entrega casi todos los comentarios sin autor. La extensión lee el
             # mismo comentario con su nombre: se completa el registro en vez de duplicarlo.
@@ -4234,28 +4387,23 @@ class MonitoringHubService:
                     emp_ci = matched_emp.employee_id
                     emp_full = f"{matched_emp.first_name} {matched_emp.last_name}".strip()
                     dept_name = matched_emp.organizational_unit.name if matched_emp.organizational_unit else "Sin Dirección"
+                    account = accounts.resolve(emp_ci, author_name=clean_author, profile_url=profile_url)
+                    account_key = (emp_ci, account.id if account and accounts.has_several(emp_ci) else None)
                     ext_int_id = f"batch_comm_{pub.id}_{emp_ci}"[:100]
 
-                    interaction = stored or emp_interactions_by_id.get(emp_ci)
+                    interaction = stored or emp_interactions.get(account_key)
                     if stored:
                         stored.external_author_id = emp_ci[:100]
                         stored.data_origin_type = DataOriginType.EMPLOYEE_INTERACTION_OFFICIAL.value
                     if not interaction:
-                        stmt_int = select(Interaction).where(
-                            Interaction.publication_id == pub.id,
-                            or_(
-                                Interaction.external_interaction_id == ext_int_id,
-                                and_(
-                                    Interaction.external_author_id == emp_ci[:100],
-                                    Interaction.interaction_type.in_(["COMMENT", "REPLY"]),
-                                ),
-                            ),
+                        interaction, ext_int_id = await _find_employee_interaction(
+                            db, pub, accounts, emp_ci, account, ext_int_id, comments=True
                         )
-                        interaction = (await db.execute(stmt_int)).scalars().first()
 
                     payload_dict = {
                         "source": "EXTENSION_AUTO_CAPTURE",
                         "author_name": clean_author,
+                        **({"profile_url": profile_url[:90]} if profile_url and not account else {}),
                         "comment_text": comment_body,
                         "audited_by": current_user.email,
                         "timestamp": now_dt.isoformat(),
@@ -4271,6 +4419,7 @@ class MonitoringHubService:
                             external_post_id=(pub.external_post_id or "")[:100] or None,
                             external_author_id=emp_ci[:100],
                             external_author_name=clean_author,
+                            social_account_id=account.id if account else None,
                             content_text=comment_body or "(Comentario en publicación)",
                             captured_at=now_dt,
                             capture_method=CaptureMethod.EXTENSION_AUTO_CAPTURE.value,
@@ -4284,10 +4433,12 @@ class MonitoringHubService:
                         interaction.content_text = comment_body or interaction.content_text
                         interaction.external_author_name = clean_author
                         interaction.interaction_type = "COMMENT"
+                        if account:
+                            interaction.social_account_id = account.id
                         interaction.raw_payload_ref = safe_ref
                         await db.flush()
 
-                    emp_interactions_by_id[emp_ci] = interaction
+                    emp_interactions[account_key] = interaction
 
                     stmt_ver = select(Verification).where(
                         Verification.interaction_id == interaction.id,

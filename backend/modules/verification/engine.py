@@ -55,6 +55,8 @@ class VerificationEngine:
             v_status = VerificationStatus.CONFIRMED.value
             emp_id: str | None = match_res.employee.employee_id
             username = match_res.social_account.current_username if match_res.social_account else None
+            if match_res.social_account and not loaded_interaction.social_account_id:
+                loaded_interaction.social_account_id = match_res.social_account.id
         elif match_res.status == MatchStatus.NOT_OBSERVABLE:
             v_status = VerificationStatus.NOT_OBSERVABLE.value
             emp_id = None

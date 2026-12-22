@@ -7,7 +7,6 @@ Principio IX: Modelo de Datos Normalizado
 import hashlib
 import io
 import re
-import uuid
 
 import pandas as pd
 import structlog
@@ -18,9 +17,10 @@ from core.security.encryption import decrypt_field, encrypt_field, hash_blind_in
 from modules.employees.models import Employee, EmployeeHistory, OrganizationalUnit, Position
 from modules.employees.schemas import EmployeeImportReport
 from modules.iam.models import User
-from modules.shared.enums import AuditAction, BindingStatus, EmployeeStatus, UserRole
+from modules.shared.enums import AuditAction, EmployeeStatus, UserRole
+from modules.shared.exceptions import ValidationException
 from modules.shared.organigrama import official_placement
-from modules.social_accounts.models import SocialAccount, SocialPlatform
+from modules.social_accounts.accounts import AccountBook, parse_account, split_accounts
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -104,6 +104,8 @@ class EmployeePayrollImporter:
             "fb": "facebook_account",
             "perfil_facebook": "facebook_account",
             "facebook_account": "facebook_account",
+            "cuentas_facebook": "facebook_account",
+            "cuentas_de_facebook": "facebook_account",
 
             "cuenta_tiktok": "tiktok_account",
             "cuenta_de_tik_tok": "tiktok_account",
@@ -114,6 +116,8 @@ class EmployeePayrollImporter:
             "tt": "tiktok_account",
             "perfil_tiktok": "tiktok_account",
             "tiktok_account": "tiktok_account",
+            "cuentas_tiktok": "tiktok_account",
+            "cuentas_de_tiktok": "tiktok_account",
 
             "correo": "email",
             "email": "email",
@@ -124,11 +128,22 @@ class EmployeePayrollImporter:
             raw_str = str(col)
             norm_str = unicodedata.normalize("NFKD", raw_str).encode("ASCII", "ignore").decode("utf-8")
             clean_col = re.sub(r"[^a-z0-9_]", "", norm_str.lower().strip().replace(" ", "_"))
+            # Columnas repetidas o numeradas (cuenta_facebook_2, tiktok3): cuentas adicionales
+            numbered = mapping.get(re.sub(r"_?\d+$", "", clean_col), "")
             if clean_col in mapping:
                 renamed[col] = mapping[clean_col]
+            elif numbered in ("facebook_account", "tiktok_account"):
+                renamed[col] = numbered
             else:
                 renamed[col] = clean_col
-        return df.rename(columns=renamed)
+        df = df.rename(columns=renamed)
+        for target in ("facebook_account", "tiktok_account"):
+            repeated = df.loc[:, df.columns == target]
+            if repeated.shape[1] > 1:
+                merged = repeated.fillna("").astype(str).agg("|".join, axis=1)
+                df = df.loc[:, df.columns != target].copy()
+                df[target] = merged
+        return df
 
     @classmethod
     async def import_payroll_file(
@@ -305,11 +320,6 @@ class EmployeePayrollImporter:
         all_units = list((await db.execute(stmt_units)).scalars().all())
         units_by_code: dict[str, OrganizationalUnit] = {u.code.strip().upper(): u for u in all_units}
 
-        # Cargar plataformas sociales para vincular cuentas de Facebook y TikTok
-        stmt_platforms = select(SocialPlatform)
-        all_platforms = list((await db.execute(stmt_platforms)).scalars().all())
-        platforms_by_name: dict[str, SocialPlatform] = {p.name.upper(): p for p in all_platforms}
-
         has_social_cols = "facebook_account" in df.columns or "tiktok_account" in df.columns
 
         stmt_pos = select(Position)
@@ -322,7 +332,7 @@ class EmployeePayrollImporter:
         session_employees_by_id: dict[str, Employee] = {}
         session_employees_by_doc_hash: dict[str, Employee] = {}
         session_employees_by_name: dict[tuple[str, str], Employee] = {}
-        session_social_accounts: set[tuple[str, uuid.UUID]] = set()
+        books: dict[str, AccountBook] = {}
 
         created_count = 0
         updated_count = 0
@@ -565,16 +575,13 @@ class EmployeePayrollImporter:
 
                         # Vincular cuentas sociales (Facebook / TikTok) si se proporcionaron
                         if has_social_cols:
-                            await cls._link_social_account(
-                                db, existing_emp.employee_id, "FACEBOOK", raw_facebook,
-                                platforms_by_name, session_social_accounts,
-                            )
-                            await cls._link_social_account(
-                                db, existing_emp.employee_id, "TIKTOK", raw_tiktok,
-                                platforms_by_name, session_social_accounts,
-                            )
+                            for warning in await cls._link_social_accounts(
+                                db, existing_emp.employee_id, {"FACEBOOK": raw_facebook, "TIKTOK": raw_tiktok}, books
+                            ):
+                                errors.append(f"Fila {row_num} ({first_name} {last_name}): {warning}")
 
                 except Exception as row_exc:
+                    books.clear()  # El savepoint revertido pudo dejar cuentas que ya no existen
                     logger.warning(
                         "employee_import_row_error",
                         row=row_num,
@@ -631,85 +638,25 @@ class EmployeePayrollImporter:
             )
 
     @staticmethod
-    async def _link_social_account(
+    async def _link_social_accounts(
         db: AsyncSession,
         employee_id: str,
-        platform_name: str,
-        account_value: str,
-        platforms_by_name: dict[str, SocialPlatform],
-        session_social_accounts: set[tuple[str, uuid.UUID]],
-    ) -> None:
-        """Vincula o actualiza una cuenta social para un funcionario importado evitando duplicados."""
-        if not account_value:
-            return
-
-        platform = platforms_by_name.get(platform_name.upper())
-        if not platform:
-            # Crear la plataforma si no existe en el catálogo
-            platform = SocialPlatform(
-                name=platform_name.upper(),
-                display_name=platform_name.title(),
-                is_active=True,
-                api_version="v1.0",
-            )
-            db.add(platform)
-            await db.flush()
-            platforms_by_name[platform.name.upper()] = platform
-
-        acc_key = (employee_id, platform.id)
-
-        # Normalizar username: extraer handle de URL o texto directo
-        username = account_value.strip()
-        if "/" in username:
-            username = username.rstrip("/").split("/")[-1]
-        username = username.lstrip("@")
-
-        if not username:
-            return
-
-        # Si ya fue procesada en este lote en memoria
-        if acc_key in session_social_accounts:
-            stmt = select(SocialAccount).where(
-                SocialAccount.employee_id == employee_id,
-                SocialAccount.platform_id == platform.id,
-            )
-            existing = (await db.execute(stmt)).scalar_one_or_none()
-            if existing and existing.current_username != username:
-                existing.current_username = username
-                if any(k in account_value for k in ("facebook.com", "fb.com", "tiktok.com")):
-                    existing.profile_url = account_value if account_value.startswith("http") else f"https://{account_value}"
-                await db.flush()
-            return
-
-        # Verificar si ya existe una cuenta en la base de datos
-        stmt = select(SocialAccount).where(
-            SocialAccount.employee_id == employee_id,
-            SocialAccount.platform_id == platform.id,
-        )
-        existing = (await db.execute(stmt)).scalar_one_or_none()
-
-        if existing:
-            session_social_accounts.add(acc_key)
-            if existing.current_username != username:
-                existing.current_username = username
-                if any(k in account_value for k in ("facebook.com", "fb.com", "tiktok.com")):
-                    existing.profile_url = account_value if account_value.startswith("http") else f"https://{account_value}"
-                await db.flush()
-        else:
-            profile_url = None
-            if platform_name.upper() == "FACEBOOK":
-                profile_url = f"https://facebook.com/{username}"
-            elif platform_name.upper() == "TIKTOK":
-                profile_url = f"https://tiktok.com/@{username}"
-
-            new_account = SocialAccount(
-                employee_id=employee_id,
-                platform_id=platform.id,
-                current_username=username,
-                profile_url=profile_url,
-                binding_status=BindingStatus.ACTIVE.value,
-            )
-            db.add(new_account)
-            await db.flush()
-            session_social_accounts.add(acc_key)
-
+        values: dict[str, str],
+        books: dict[str, AccountBook],
+    ) -> list[str]:
+        """
+        Agrega las cuentas de la fila a las que el funcionario ya tiene, sin repetirlas ni retirar ninguna.
+        Devuelve un aviso por cada cuenta que no se pudo asignar; el funcionario se importa igual.
+        """
+        warnings: list[str] = []
+        for platform_name, value in values.items():
+            for item in split_accounts(value):
+                if platform_name not in books:
+                    books[platform_name] = await AccountBook.load(db, platform_name)
+                try:
+                    username, profile_url = parse_account(platform_name, item)
+                    if username:
+                        await books[platform_name].add(employee_id, username, profile_url)
+                except ValidationException as exc:
+                    warnings.append(exc.message)
+        return warnings

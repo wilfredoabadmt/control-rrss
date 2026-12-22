@@ -10,7 +10,7 @@ from core.cache import invalidate_all_caches
 from core.security.auth import get_current_user
 from core.security.rbac import require_roles
 from database import get_async_db
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
 from modules.iam.models import User
 from modules.monitoring.schemas import (
@@ -40,6 +40,7 @@ from modules.monitoring.schemas import (
 )
 from modules.monitoring.service import MonitoringHubService
 from modules.shared.enums import UserRole
+from modules.shared.exceptions import ValidationException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 monitoring_router = APIRouter(prefix="/monitoring", tags=["Monitoring & Social Scraper Hub"])
@@ -128,7 +129,11 @@ async def add_monitored_person(
     db: AsyncSession = Depends(get_async_db),
     current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.COMMUNICATIONS_LEAD, UserRole.ANALYST)),
 ):
-    return await MonitoringHubService.add_monitored_person(db, person_in, current_user)
+    try:
+        return await MonitoringHubService.add_monitored_person(db, person_in, current_user)
+    except ValidationException as exc:
+        await db.rollback()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=exc.message) from exc
 
 
 @monitoring_router.post(

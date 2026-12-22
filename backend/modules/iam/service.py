@@ -19,6 +19,7 @@ from modules.iam.schemas import TokenResponse, UserCreate, UserResponse, UserUpd
 from modules.shared.enums import AuditAction, UserRole
 from modules.shared.exceptions import (
     AuthenticationException,
+    AuthorizationException,
     EntityNotFoundException,
     ValidationException,
 )
@@ -212,6 +213,28 @@ class IAMService:
         return [roles_by_name[name] for name in cleaned_names]
 
     @staticmethod
+    def _ensure_can_manage_admins(
+        current_user: User | None,
+        target: User | None = None,
+        new_roles: list[Role] | None = None,
+    ) -> None:
+        """
+        Solo un SUPER_ADMIN puede otorgar ese rol o modificar la cuenta de otro SUPER_ADMIN.
+        Sin esto, un DIRECTOR podría darse control total. current_user None es una siembra interna.
+        """
+        admin = UserRole.SUPER_ADMIN.value
+        if current_user is None or admin in {r.name for r in current_user.roles}:
+            return
+        if target is not None and admin in {r.name for r in target.roles}:
+            raise AuthorizationException(
+                "Solo un Administrador del Sistema puede modificar la cuenta de otro Administrador."
+            )
+        if admin in {r.name for r in new_roles or []}:
+            raise AuthorizationException(
+                "Solo un Administrador del Sistema puede asignar el rol Administrador del Sistema."
+            )
+
+    @staticmethod
     async def create_user(
         db: AsyncSession,
         user_in: UserCreate,
@@ -230,6 +253,7 @@ class IAMService:
 
         # Asignar y validar roles solicitados
         roles = await IAMService._resolve_roles(db, user_in.role_names)
+        IAMService._ensure_can_manage_admins(current_user, new_roles=roles)
 
         ws_type = (user_in.workspace_type or "UNIT").upper().strip()
         if ws_type not in ("GLOBAL", "DIRECTION", "UNIT", "AUTONOMOUS"):
@@ -286,6 +310,14 @@ class IAMService:
         if not user:
             raise EntityNotFoundException("User", str(user_id))
 
+        # Validar permisos y roles antes de modificar cualquier atributo
+        new_roles = (
+            await IAMService._resolve_roles(db, user_in.role_names)
+            if user_in.role_names is not None
+            else None
+        )
+        IAMService._ensure_can_manage_admins(current_user, user, new_roles)
+
         previous_state = {
             "email": user.email,
             "full_name": user.full_name,
@@ -324,8 +356,8 @@ class IAMService:
             user.password_hash = hash_password(user_in.password)
             user.failed_login_attempts = 0
             user.locked_until = None
-        if user_in.role_names is not None:
-            user.roles = await IAMService._resolve_roles(db, user_in.role_names)
+        if new_roles is not None:
+            user.roles = new_roles
 
         new_state = {
             "email": user.email,
@@ -359,7 +391,7 @@ class IAMService:
         role_names: list[str],
         current_user: User,
     ) -> User:
-        """Asigna roles a un usuario. Exclusivo para SUPER_ADMIN (BR-IAM-008)."""
+        """Asigna roles a un usuario. Solo SUPER_ADMIN otorga o modifica SUPER_ADMIN (BR-IAM-008)."""
         user = await IAMService.get_user_by_id(db, user_id)
         if not user:
             raise EntityNotFoundException("User", str(user_id))
@@ -368,6 +400,7 @@ class IAMService:
 
         # Cargar y validar los nuevos roles
         new_roles = await IAMService._resolve_roles(db, role_names)
+        IAMService._ensure_can_manage_admins(current_user, user, new_roles)
 
         user.roles = new_roles
 
@@ -397,6 +430,8 @@ class IAMService:
         user = await IAMService.get_user_by_id(db, user_id)
         if not user:
             raise EntityNotFoundException("User", str(user_id))
+
+        IAMService._ensure_can_manage_admins(current_user, user)
 
         user.is_active = False
 

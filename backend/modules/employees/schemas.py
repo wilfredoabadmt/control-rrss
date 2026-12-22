@@ -4,6 +4,7 @@ Esquemas Pydantic para Directorio de Funcionarios y Organización — GAMEA Soci
 
 import uuid
 from datetime import date, datetime
+from typing import Literal
 
 from modules.shared.enums import EmployeeStatus
 from pydantic import BaseModel, Field, computed_field
@@ -76,6 +77,23 @@ class OrganizationalUnitTreeNode(OrganizationalUnitResponse):
 # Esquemas de Funcionarios (Employees)
 # -----------------------------------------------------------------------------
 
+class EmployeeSocialAccountInput(BaseModel):
+    """Una cuenta de la ficha. Con `id` corrige la registrada; sin `id` agrega una nueva."""
+
+    id: uuid.UUID | None = None
+    platform: Literal["FACEBOOK", "TIKTOK"]
+    username: str = Field("", max_length=500, description="Usuario, @usuario, enlace o nombre visible")
+    profile_url: str | None = Field(None, max_length=500, description="Enlace al perfil")
+
+
+class EmployeeSocialAccountResponse(BaseModel):
+    id: uuid.UUID
+    platform: str
+    username: str
+    profile_url: str | None = None
+    is_primary: bool = False
+
+
 class EmployeeBase(BaseModel):
     employee_id: str | None = Field(None, max_length=50, description="Identificador único institucional (inmutable)")
     first_name: str = Field(..., min_length=1, max_length=100, description="Nombres")
@@ -88,6 +106,11 @@ class EmployeeBase(BaseModel):
     email: str | None = Field(None, description="Correo electrónico institucional")
     facebook_account: str | None = Field(None, description="Cuenta o URL de Facebook")
     tiktok_account: str | None = Field(None, description="Cuenta o URL de TikTok")
+    social_accounts: list[EmployeeSocialAccountInput] | None = Field(
+        None,
+        max_length=100,
+        description="Lista completa de cuentas de Facebook y TikTok; tiene prioridad sobre facebook_account y tiktok_account",
+    )
     status: str = Field(default=EmployeeStatus.ACTIVE.value, description="Estado del funcionario")
     hire_date: date | None = Field(None, description="Fecha de ingreso")
     termination_date: date | None = Field(None, description="Fecha de desvinculación")
@@ -110,8 +133,10 @@ class EmployeeUpdate(BaseModel):
     position_id: uuid.UUID | None = None
     position_title: str | None = None
     email: str | None = None
+    # Cambian solo la cuenta principal de cada red; social_accounts reemplaza la lista completa
     facebook_account: str | None = None
     tiktok_account: str | None = None
+    social_accounts: list[EmployeeSocialAccountInput] | None = Field(None, max_length=100)
     status: str | None = None
     is_active: bool | None = None
     hire_date: date | None = None
@@ -150,6 +175,7 @@ class EmployeeResponse(BaseModel):
     position_title: str | None = None
     facebook_account: str | None = None
     tiktok_account: str | None = None
+    social_accounts: list[EmployeeSocialAccountResponse] = []
     status: str
     is_active: bool = True
     hire_date: date | None = None

@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   CheckCircle2,
   Edit3,
-  Facebook,
   FileSpreadsheet,
   Filter,
   History,
@@ -36,9 +35,11 @@ import {
 } from '../api/employees';
 import { monitoringApi } from '../api/monitoring';
 import { ActivePage } from '../components/Sidebar';
+import { SocialAccountLinks, SocialAccountsEditor } from '../components/SocialAccounts';
 import { LISTA_DIRECCIONES, ORGANIGRAMA_GAMEA } from '../data/organigrama';
 import { useAuth } from '../context/AuthContext';
 import { UserRole } from '../types';
+import { SocialAccountDraft, accountsOf, accountsSearchText, draftsFrom, draftsToPayload } from '../utils/socialAccounts';
 
 export const getEmployeeDirection = (emp: EmployeeItem): string => {
   let dir = emp.parent_unit_name || (emp as any).direction_name || '';
@@ -55,23 +56,6 @@ export const getEmployeeDirection = (emp: EmployeeItem): string => {
   }
   return 'Despacho Alcalde';
 };
-
-// Ícono SVG estilizado de TikTok
-const TikTokIcon: React.FC<{ size?: number; color?: string }> = ({ size = 14, color = 'currentColor' }) => (
-  <svg
-    width={size}
-    height={size}
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke={color}
-    strokeWidth="2.2"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    style={{ display: 'inline-block', verticalAlign: 'middle' }}
-  >
-    <path d="M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5" />
-  </svg>
-);
 
 interface EmployeesPageProps {
   onNavigate?: (page: ActivePage) => void;
@@ -120,8 +104,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
   const [editUnit, setEditUnit] = useState('');
   const [editPosition, setEditPosition] = useState('');
   const [editEmail, setEditEmail] = useState('');
-  const [editFacebook, setEditFacebook] = useState('');
-  const [editTiktok, setEditTiktok] = useState('');
+  const [editAccounts, setEditAccounts] = useState<SocialAccountDraft[]>([]);
   const [editIsActive, setEditIsActive] = useState(true);
   const [editReason, setEditReason] = useState('Actualización ordinaria de datos institucionales');
   const [editLoading, setEditLoading] = useState(false);
@@ -154,8 +137,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
   const [newUnit, setNewUnit] = useState('');
   const [newDireccion, setNewDireccion] = useState('');
   const [newPosition, setNewPosition] = useState('Especialista de Área');
-  const [newFacebook, setNewFacebook] = useState('');
-  const [newTiktok, setNewTiktok] = useState('');
+  const [newAccounts, setNewAccounts] = useState<SocialAccountDraft[]>(() => draftsFrom({}));
   const [newCi, setNewCi] = useState('');
   const [newEmail, setNewEmail] = useState('');
   const [createLoading, setCreateLoading] = useState(false);
@@ -242,8 +224,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
     setEditUnit(emp.org_unit_name ? emp.org_unit_name.replace(/alcaldesa/gi, 'Alcalde') : '');
     setEditPosition(emp.position_title || 'Funcionario Municipal');
     setEditEmail(emp.email || '');
-    setEditFacebook(emp.facebook_account || '');
-    setEditTiktok(emp.tiktok_account || '');
+    setEditAccounts(draftsFrom(emp));
     setEditIsActive(emp.is_active !== false);
     setEditReason('Actualización ordinaria de datos institucionales');
     setShowEditModal(true);
@@ -272,8 +253,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
         parent_unit_name: sanitizedDirection,
         position_title: editPosition,
         email: editEmail,
-        facebook_account: editFacebook,
-        tiktok_account: editTiktok,
+        social_accounts: draftsToPayload(editAccounts),
         is_active: editIsActive,
         status: editIsActive ? 'ACTIVE' : 'INACTIVE',
         change_reason: editReason,
@@ -436,8 +416,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
         org_unit_name: sanitizedUnit,
         parent_unit_name: sanitizedDirection,
         position_title: newPosition,
-        facebook_account: newFacebook,
-        tiktok_account: newTiktok,
+        social_accounts: draftsToPayload(newAccounts),
         is_active: true,
       });
 
@@ -453,8 +432,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
       setNewUnit('');
       setNewDireccion('');
       setNewPosition('Especialista de Área');
-      setNewFacebook('');
-      setNewTiktok('');
+      setNewAccounts(draftsFrom({}));
       setNewCi('');
       setNewEmail('');
     } catch (err: any) {
@@ -495,15 +473,13 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
         const fullName = `${emp.first_name} ${emp.last_name}`.toLowerCase();
         const unit = (emp.org_unit_name || '').toLowerCase();
         const dir = getEmployeeDirection(emp).toLowerCase();
-        const fb = (emp.facebook_account || '').toLowerCase();
-        const tt = (emp.tiktok_account || '').toLowerCase();
+        const accounts = accountsSearchText([...accountsOf(emp, 'FACEBOOK'), ...accountsOf(emp, 'TIKTOK')]);
         const doc = (emp.id_document || '').toLowerCase();
         const match =
           fullName.includes(q) ||
           unit.includes(q) ||
           dir.includes(q) ||
-          fb.includes(q) ||
-          tt.includes(q) ||
+          accounts.includes(q) ||
           doc.includes(q);
         if (!match) return false;
       }
@@ -1325,7 +1301,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
                 <th style={{ padding: '12px 16px', fontWeight: 600 }}>FUNCIONARIO</th>
                 <th style={{ padding: '12px 16px', fontWeight: 600 }}>UNIDAD</th>
                 <th style={{ padding: '12px 16px', fontWeight: 600 }}>DIRECCIÓN & CARGO</th>
-                <th style={{ padding: '12px 16px', fontWeight: 600 }}>REDES SOCIALES</th>
+                <th colSpan={2} style={{ padding: '12px 16px', fontWeight: 600 }}>REDES SOCIALES</th>
                 <th style={{ padding: '12px 16px', fontWeight: 600, textAlign: 'center' }}>ESTADO</th>
                 <th style={{ padding: '12px 16px', textAlign: 'right', fontWeight: 600 }}>ACCIONES CRUD</th>
               </tr>
@@ -1333,7 +1309,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
             <tbody style={{ fontSize: '0.84rem' }}>
               {filteredEmployees.length === 0 ? (
                 <tr>
-                  <td colSpan={8} style={{ padding: '56px 24px', textAlign: 'center', color: 'var(--text-muted)' }}>
+                  <td colSpan={9} style={{ padding: '56px 24px', textAlign: 'center', color: 'var(--text-muted)' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '12px', maxWidth: '520px', margin: '0 auto' }}>
                       <div
                         style={{
@@ -1577,76 +1553,12 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
 
                     {/* CUENTA FACEBOOK */}
                     <td style={{ padding: '12px 16px' }}>
-                      {emp.facebook_account ? (
-                        <a
-                          href={
-                            emp.facebook_account.startsWith('http')
-                              ? emp.facebook_account
-                              : `https://facebook.com/${emp.facebook_account.replace('facebook.com/', '').replace(/^@/, '')}`
-                          }
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '5px',
-                            background: 'rgba(24, 119, 242, 0.12)',
-                            border: '1px solid rgba(24, 119, 242, 0.35)',
-                            color: '#60a5fa',
-                            padding: '3px 8px',
-                            borderRadius: 'var(--radius-sm)',
-                            fontSize: '0.75rem',
-                            textDecoration: 'none',
-                            fontWeight: 500,
-                            flexShrink: 0,
-                          }}
-                          title={emp.facebook_account}
-                        >
-                          <Facebook size={13} color="#1877f2" />
-                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block', maxWidth: '80px' }}>
-                            {emp.facebook_account.replace('facebook.com/', '').replace('https://', '')}
-                          </span>
-                        </a>
-                      ) : (
-                        <span style={{ fontSize: '0.74rem', color: 'var(--text-faint)', flexShrink: 0 }}>Sin Facebook</span>
-                      )}
+                      <SocialAccountLinks platform="FACEBOOK" accounts={accountsOf(emp, 'FACEBOOK')} emptyText="Sin Facebook" />
                     </td>
 
                     {/* CUENTA TIKTOK */}
                     <td style={{ padding: '12px 16px' }}>
-                      {emp.tiktok_account ? (
-                        <a
-                          href={
-                            emp.tiktok_account.startsWith('http')
-                              ? emp.tiktok_account
-                              : `https://tiktok.com/@${emp.tiktok_account.replace(/^@/, '')}`
-                          }
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '5px',
-                            background: 'rgba(244, 114, 182, 0.12)',
-                            border: '1px solid rgba(244, 114, 182, 0.35)',
-                            color: '#f472b6',
-                            padding: '3px 8px',
-                            borderRadius: 'var(--radius-sm)',
-                            fontSize: '0.75rem',
-                            textDecoration: 'none',
-                            fontWeight: 500,
-                            flexShrink: 0,
-                          }}
-                          title={emp.tiktok_account}
-                        >
-                          <TikTokIcon size={13} color="#f472b6" />
-                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block', maxWidth: '70px' }}>
-                            {emp.tiktok_account.startsWith('@') ? emp.tiktok_account : `@${emp.tiktok_account}`}
-                          </span>
-                        </a>
-                      ) : (
-                        <span style={{ fontSize: '0.74rem', color: 'var(--text-faint)', flexShrink: 0 }}>Sin TikTok</span>
-                      )}
+                      <SocialAccountLinks platform="TIKTOK" accounts={accountsOf(emp, 'TIKTOK')} emptyText="Sin TikTok" />
                     </td>
 
                     {/* ESTADO CON TOGGLE RÁPIDO */}
@@ -2074,33 +1986,11 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
                 <div style={{ fontSize: '0.82rem', fontWeight: '700', color: '#38bdf8', marginBottom: '10px' }}>
                   🎯 Cuentas Sociales para Fiscalización e Interacción con Posts
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-                  <div className="form-group">
-                    <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <Facebook size={14} color="#1877f2" /> Cuenta Facebook (URL o usuario)
-                    </label>
-                    <input
-                      type="text"
-                      className="form-input"
-                      value={editFacebook}
-                      onChange={(e) => setEditFacebook(e.target.value)}
-                      placeholder="Ej. juancarlos.mamani o url"
-                    />
-                  </div>
-
-                  <div className="form-group">
-                    <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <TikTokIcon size={14} color="#f472b6" /> Cuenta TikTok (@handle)
-                    </label>
-                    <input
-                      type="text"
-                      className="form-input"
-                      value={editTiktok}
-                      onChange={(e) => setEditTiktok(e.target.value)}
-                      placeholder="Ej. @jcmamani_elalto"
-                    />
-                  </div>
-                </div>
+                <SocialAccountsEditor
+                  value={editAccounts}
+                  onChange={setEditAccounts}
+                  error={feedback?.type === 'error' ? feedback.text : undefined}
+                />
               </div>
 
               {/* Correo y Estado */}
@@ -2719,33 +2609,11 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
                 <div style={{ fontSize: '0.82rem', fontWeight: '700', color: '#38bdf8', marginBottom: '10px' }}>
                   🎯 Vinculación de Redes Sociales (Para fiscalizar reacciones a los posts)
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-                  <div className="form-group">
-                    <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <Facebook size={14} color="#1877f2" /> Cuenta Facebook
-                    </label>
-                    <input
-                      type="text"
-                      className="form-input"
-                      value={newFacebook}
-                      onChange={(e) => setNewFacebook(e.target.value)}
-                      placeholder="Ej. juancarlos.mamani"
-                    />
-                  </div>
-
-                  <div className="form-group">
-                    <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <TikTokIcon size={14} color="#f472b6" /> Cuenta TikTok
-                    </label>
-                    <input
-                      type="text"
-                      className="form-input"
-                      value={newTiktok}
-                      onChange={(e) => setNewTiktok(e.target.value)}
-                      placeholder="Ej. @jcmamani_elalto"
-                    />
-                  </div>
-                </div>
+                <SocialAccountsEditor
+                  value={newAccounts}
+                  onChange={setNewAccounts}
+                  error={feedback?.type === 'error' ? feedback.text : undefined}
+                />
               </div>
 
               {/* CI y Correo */}
@@ -2865,6 +2733,9 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
                 </div>
                 <div style={{ fontSize: '0.75rem', color: 'var(--text-faint)', marginTop: '4px' }}>
                   Columnas esperadas: nombres, apellidos, unidad, direccion, cuenta_facebook, cuenta_tiktok
+                </div>
+                <div style={{ fontSize: '0.75rem', color: 'var(--text-faint)', marginTop: '4px' }}>
+                  Si un funcionario tiene varias cuentas, sepárelas con punto y coma (;) en la misma celda.
                 </div>
                 <input
                   id="file-input"

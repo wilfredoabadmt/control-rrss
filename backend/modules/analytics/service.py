@@ -33,6 +33,7 @@ from modules.employees.models import Employee, OrganizationalUnit
 from modules.iam.models import User
 from modules.interactions.matcher import InteractionMatcher, MatchStatus
 from modules.interactions.models import Interaction
+from modules.monitoring.schemas import AccountActivityTotals, ActivityMatrixPersonPost, PostAccountActivity
 from modules.monitoring.service import MonitoringHubService
 from modules.shared.enums import BindingStatus, DataOriginType, VerificationStatus
 from modules.shared.organigrama import (
@@ -140,6 +141,20 @@ def _matches_hierarchy(
     if unit and unit != "ALL" and not same_unit(unit, unit_res):
         return False
     return True
+
+
+def _post_activity(post: ActivityMatrixPersonPost) -> list[PostAccountActivity]:
+    """Actividad de cada cuenta del funcionario en la publicación."""
+    if post.accounts or not (post.reaction_type or post.comment_text or post.shared):
+        return post.accounts
+    return [
+        PostAccountActivity(
+            reaction_type=post.reaction_type,
+            comment_text=post.comment_text,
+            comment_created_at=post.comment_created_at,
+            shared=post.shared,
+        )
+    ]
 
 
 class AnalyticsService:
@@ -320,35 +335,42 @@ class AnalyticsService:
                 if is_active_interaction:
                     row_had_activity = True
 
+                # Los totales suman todas las cuentas; el funcionario cuenta una sola vez como participante
+                activity = _post_activity(p_post)
+                reaction_types = [a.reaction_type for a in activity if a.reaction_type]
+                comments_count = sum(1 for a in activity if a.comment_text)
+                shares_count = sum(1 for a in activity if a.shared)
+
                 if has_reaction:
                     employees_with_reactions_set.add(r.employee_id)
-                    r_type = (p_post.reaction_type or "LIKE").upper().strip()
-                    reactions_by_type_agg[r_type] = reactions_by_type_agg.get(r_type, 0) + 1
-                    total_reactions += 1
-                    dir_entry["reactions"] += 1
+                    for reaction in reaction_types:
+                        r_type = reaction.upper().strip()
+                        reactions_by_type_agg[r_type] = reactions_by_type_agg.get(r_type, 0) + 1
+                    total_reactions += len(reaction_types)
+                    dir_entry["reactions"] += len(reaction_types)
 
                     plat_name = (p_post.platform or "FACEBOOK").upper().strip()
                     if plat_name in platform_stats:
-                        platform_stats[plat_name]["reactions"] += 1
+                        platform_stats[plat_name]["reactions"] += len(reaction_types)
 
                     d_str = (p_post.published_at.strftime("%Y-%m-%d") if p_post.published_at else "Sin fecha")
                     if d_str in timeline_agg:
-                        timeline_agg[d_str]["reactions"] += 1
+                        timeline_agg[d_str]["reactions"] += len(reaction_types)
 
                 if has_comment:
                     employees_with_comments_set.add(r.employee_id)
-                    total_comments += 1
-                    reactions_by_type_agg["COMMENT"] = reactions_by_type_agg.get("COMMENT", 0) + 1
+                    total_comments += comments_count
+                    reactions_by_type_agg["COMMENT"] = reactions_by_type_agg.get("COMMENT", 0) + comments_count
                     plat_name = (p_post.platform or "FACEBOOK").upper().strip()
                     if plat_name in platform_stats:
-                        platform_stats[plat_name]["comments"] += 1
+                        platform_stats[plat_name]["comments"] += comments_count
 
                 if has_shared:
-                    total_shares += 1
-                    reactions_by_type_agg["SHARE"] = reactions_by_type_agg.get("SHARE", 0) + 1
+                    total_shares += shares_count
+                    reactions_by_type_agg["SHARE"] = reactions_by_type_agg.get("SHARE", 0) + shares_count
                     plat_name = (p_post.platform or "FACEBOOK").upper().strip()
                     if plat_name in platform_stats:
-                        platform_stats[plat_name]["shares"] += 1
+                        platform_stats[plat_name]["shares"] += shares_count
 
             if row_had_activity:
                 participating_set.add(r.employee_id)
@@ -607,6 +629,13 @@ class AnalyticsService:
             user_comments_list: list[EmployeeCommentDetail] = []
             interacted_posts_count = 0
             has_part = False
+            account_totals = {
+                (acc.platform, acc.account_id): AccountActivityTotals(
+                    account_id=acc.account_id, platform=acc.platform, username=acc.username, profile_url=acc.profile_url
+                )
+                for acc in r.accounts
+                if acc.account_id
+            }
 
             for p_post in r.posts:
                 if active_pub_ids and p_post.publication_id not in active_pub_ids:
@@ -628,30 +657,40 @@ class AnalyticsService:
                     has_part = True
                     interacted_posts_count += 1
 
-                if has_reaction or p_post.reaction_type:
-                    r_type = (p_post.reaction_type or "LIKE").upper().strip()
-                    user_by_type[r_type] = user_by_type.get(r_type, 0) + 1
-                    user_reacts += 1
-
-                if p_post.comment_text:
-                    user_comments += 1
-                    user_by_type["COMMENT"] = user_by_type.get("COMMENT", 0) + 1
-                    c_time_str = p_post.comment_created_at.isoformat() if getattr(p_post, "comment_created_at", None) else None
-                    user_comments_list.append(
-                        EmployeeCommentDetail(
-                            interaction_id=f"{p_post.publication_id}_{r.employee_id}",
-                            publication_id=str(p_post.publication_id),
-                            post_title=p_post.post_title or "Publicación Oficial",
-                            post_url=p_post.post_url,
-                            comment_text=p_post.comment_text,
-                            created_at=c_time_str,
-                            associated_reaction=p_post.reaction_type,
-                        )
+                for activity in _post_activity(p_post):
+                    totals = account_totals.setdefault(
+                        (p_post.platform, activity.account_id), AccountActivityTotals(platform=p_post.platform)
                     )
+                    if activity.reaction_type:
+                        r_type = activity.reaction_type.upper().strip()
+                        user_by_type[r_type] = user_by_type.get(r_type, 0) + 1
+                        user_reacts += 1
+                        totals.total_reactions += 1
 
-                if p_post.shared:
-                    user_shares += 1
-                    user_by_type["SHARE"] = user_by_type.get("SHARE", 0) + 1
+                    if activity.comment_text:
+                        user_comments += 1
+                        totals.total_comments += 1
+                        user_by_type["COMMENT"] = user_by_type.get("COMMENT", 0) + 1
+                        commented_at = activity.comment_created_at
+                        user_comments_list.append(
+                            EmployeeCommentDetail(
+                                interaction_id="_".join(
+                                    str(v) for v in (p_post.publication_id, r.employee_id, activity.account_id) if v
+                                ),
+                                publication_id=str(p_post.publication_id),
+                                post_title=p_post.post_title or "Publicación Oficial",
+                                post_url=p_post.post_url,
+                                comment_text=activity.comment_text,
+                                created_at=commented_at.isoformat() if commented_at else None,
+                                associated_reaction=activity.reaction_type or p_post.reaction_type,
+                                account=activity.username,
+                            )
+                        )
+
+                    if activity.shared:
+                        user_shares += 1
+                        totals.total_shares += 1
+                        user_by_type["SHARE"] = user_by_type.get("SHARE", 0) + 1
 
             has_comm = user_comments > 0
             has_both = user_reacts > 0 and user_comments > 0
@@ -687,6 +726,7 @@ class AnalyticsService:
                     position=r.position or "Funcionario",
                     facebook_account=r.facebook_handle,
                     tiktok_account=r.tiktok_handle,
+                    accounts=list(account_totals.values()),
                     total_reactions=user_reacts,
                     total_comments=user_comments,
                     total_shares=user_shares,
@@ -1207,7 +1247,42 @@ class AnalyticsService:
                 ws_comm[f"{col_letter}{curr_c_r}"].border = thin_border
             curr_c_r += 1
 
-        for ws in [ws_kpis, ws_det, ws_comm]:
+        # 4. Hoja Detalle por Cuenta: las cuentas de cada funcionario suman su total
+        ws_acc = wb.create_sheet(title="Detalle por Cuenta")
+        ws_acc.merge_cells("A1:G1")
+        cell_acc = ws_acc["A1"]
+        cell_acc.value = "ACTIVIDAD DE CADA CUENTA POR FUNCIONARIO PÚBLICO"
+        cell_acc.font = font_title
+        cell_acc.fill = fill_header
+        cell_acc.alignment = Alignment(horizontal="center", vertical="center")
+        ws_acc.row_dimensions[1].height = 32
+
+        headers_acc = ["Código / ID", "Nombre Completo", "Red Social", "Cuenta", "Reacciones", "Comentarios", "Compartidos"]
+        ws_acc.row_dimensions[3].height = 24
+        for idx, h in enumerate(headers_acc, start=1):
+            cell = ws_acc.cell(row=3, column=idx, value=h)
+            cell.font = font_header
+            cell.fill = fill_accent
+            cell.alignment = Alignment(horizontal="center", vertical="center")
+            cell.border = thin_border
+
+        curr_a_r = 4
+        for emp in emp_table.items:
+            for acc in emp.accounts:
+                values = [
+                    emp.employee_id,
+                    emp.full_name,
+                    acc.platform,
+                    acc.username or "Cuenta sin identificar",
+                    acc.total_reactions,
+                    acc.total_comments,
+                    acc.total_shares,
+                ]
+                for idx, value in enumerate(values, start=1):
+                    ws_acc.cell(row=curr_a_r, column=idx, value=value).border = thin_border
+                curr_a_r += 1
+
+        for ws in [ws_kpis, ws_det, ws_comm, ws_acc]:
             for col in ws.columns:
                 max_len = 0
                 col_letter = get_column_letter(col[0].column)
@@ -1317,6 +1392,8 @@ class AnalyticsService:
                 match_res = await InteractionMatcher.match_interaction(db, it, context=match_ctx)
                 if match_res.status == MatchStatus.MATCHED and match_res.employee:
                     matched_emp_id = match_res.employee.employee_id
+                    if match_res.social_account:
+                        it.social_account_id = match_res.social_account.id
                     it.data_origin_type = DataOriginType.EMPLOYEE_INTERACTION_OFFICIAL.value
                     new_ver = Verification(
                         interaction_id=it.id,

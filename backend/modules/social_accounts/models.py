@@ -11,7 +11,7 @@ from datetime import datetime
 from database import Base, TimestampMixin, UUIDPrimaryKeyMixin, utc_now
 from modules.employees.models import Employee
 from modules.shared.enums import BindingStatus
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -120,11 +120,6 @@ class SocialAccount(Base, TimestampMixin, UUIDPrimaryKeyMixin):
         back_populates="social_account",
         order_by="desc(UsernameHistory.changed_at)",
         cascade="all, delete-orphan",
-    )
-
-    __table_args__ = (
-        # Un funcionario solo puede tener una cuenta activa por plataforma
-        UniqueConstraint("employee_id", "platform_id", name="uq_employee_platform_account"),
     )
 
 

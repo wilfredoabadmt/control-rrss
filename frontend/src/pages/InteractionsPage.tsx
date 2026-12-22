@@ -33,6 +33,8 @@ import {
   PublicationItem,
   FacebookRecentPostItem,
 } from '../api/publications';
+import { AccountBreakdown } from '../components/SocialAccounts';
+import { accountsForPost, matrixHandles } from '../utils/socialAccounts';
 import { analyticsApi, PostCommentItem } from '../api/analytics';
 import { ActivePage } from '../components/Sidebar';
 import { LISTA_DIRECCIONES } from '../data/organigrama';
@@ -799,10 +801,8 @@ export const InteractionsPage: React.FC<InteractionsPageProps> = ({ onNavigate }
 
       if (handleCandidate && handleCandidate.length >= 4) {
         for (const r of rows) {
-          const fb = norm(r.facebook_handle || '');
-          const tt = norm(r.tiktok_handle || '');
-          if ((fb && fb.length >= 4 && (fb.includes(handleCandidate) || handleCandidate.includes(fb))) ||
-              (tt && tt.length >= 4 && (tt.includes(handleCandidate) || handleCandidate.includes(tt)))) {
+          const handles = matrixHandles(r).map(norm).filter((h) => h.length >= 4);
+          if (handles.some((h) => h.includes(handleCandidate) || handleCandidate.includes(h))) {
             return r;
           }
         }
@@ -840,9 +840,7 @@ export const InteractionsPage: React.FC<InteractionsPageProps> = ({ onNavigate }
       if (!fnTokens.length) continue;
 
       // Handle match
-      const fb = norm(r.facebook_handle || '');
-      const tt = norm(r.tiktok_handle || '');
-      if ((fb && fb.length >= 4 && authorPure.includes(fb)) || (tt && tt.length >= 4 && authorPure.includes(tt))) {
+      if (matrixHandles(r).map(norm).some((h) => h.length >= 4 && authorPure.includes(h))) {
         return r;
       }
 
@@ -973,9 +971,8 @@ export const InteractionsPage: React.FC<InteractionsPageProps> = ({ onNavigate }
         const q = searchQuery.toLowerCase().trim();
         const matchesName = row.full_name.toLowerCase().includes(q);
         const matchesCI = row.employee_id.toLowerCase().includes(q);
-        const matchesFB = (row.facebook_handle || '').toLowerCase().includes(q);
-        const matchesTT = (row.tiktok_handle || '').toLowerCase().includes(q);
-        if (!matchesName && !matchesCI && !matchesFB && !matchesTT) {
+        const matchesAccount = matrixHandles(row).some((h) => h.toLowerCase().includes(q));
+        if (!matchesName && !matchesCI && !matchesAccount) {
           return false;
         }
       }
@@ -1104,7 +1101,9 @@ export const InteractionsPage: React.FC<InteractionsPageProps> = ({ onNavigate }
     setAuditReaction(post?.reaction_type || '');
     setAuditShared(Boolean(post?.shared));
     setAuditComment(post?.comment_text || '');
-    setAuditFacebookAccount(row.facebook_handle || '');
+    // La cuenta con la que se hizo la interacción registrada; si no se conoce, la principal
+    const usedAccount = post?.platform?.toUpperCase() === 'FACEBOOK' ? post.accounts?.find((a) => a.username) : undefined;
+    setAuditFacebookAccount(usedAccount?.username || row.facebook_handle || '');
     setAuditJustification(
       post?.epistemic_status_display === 'Dato Confirmado'
         ? 'Fiscalización de interacción confirmada con evidencia.'
@@ -2463,21 +2462,10 @@ export const InteractionsPage: React.FC<InteractionsPageProps> = ({ onNavigate }
 
                     {/* Cuenta Enlazada */}
                     <td style={{ padding: '14px 18px' }}>
-                      {row.facebook_handle ? (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', color: '#60a5fa' }}>
-                          <Facebook size={13} />
-                          <span>@{row.facebook_handle.replace(/^@/, '')}</span>
-                        </div>
-                      ) : row.tiktok_handle ? (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', color: '#f472b6' }}>
-                          <Video size={13} />
-                          <span>@{row.tiktok_handle.replace(/^@/, '')}</span>
-                        </div>
-                      ) : (
-                        <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                          Sin cuenta
-                        </span>
-                      )}
+                      <AccountBreakdown
+                        accounts={currentPost && post ? accountsForPost(row.accounts || [], post) : row.accounts || []}
+                        emptyText={currentPost && row.accounts?.length ? 'Sin cuenta en esta red' : undefined}
+                      />
                     </td>
 
                     {/* Reacción (Like) */}
@@ -3409,6 +3397,7 @@ export const InteractionsPage: React.FC<InteractionsPageProps> = ({ onNavigate }
                     type="text"
                     placeholder="Ejemplo: juan.perez o https://facebook.com/juan.perez"
                     value={auditFacebookAccount}
+                    list="audit-facebook-accounts"
                     onChange={(e) => setAuditFacebookAccount(e.target.value)}
                     style={{
                       width: '100%',
@@ -3421,6 +3410,13 @@ export const InteractionsPage: React.FC<InteractionsPageProps> = ({ onNavigate }
                       outline: 'none',
                     }}
                   />
+                  <datalist id="audit-facebook-accounts">
+                    {(selectedRowDetail.row.accounts || [])
+                      .filter((a) => a.platform === 'FACEBOOK' && a.username)
+                      .map((a) => (
+                        <option key={a.account_id || a.username} value={a.username || ''} />
+                      ))}
+                  </datalist>
                 </div>
                 <div style={{ fontSize: '0.72rem', color: '#94a3b8', marginTop: '3px' }}>
                   Al guardar, esta cuenta quedará vinculada permanentemente al funcionario para cotejos automáticos.

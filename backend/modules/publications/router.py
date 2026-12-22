@@ -173,7 +173,7 @@ async def list_campaigns(
 async def create_campaign(
     camp_in: MonitoringCampaignCreate,
     db: AsyncSession = Depends(get_async_db),
-    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.COMMUNICATIONS_LEAD)),
+    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.COMMUNICATIONS_LEAD, UserRole.ANALYST)),
 ):
     """Crea una nueva campaña de monitoreo institucional (REQ-PUB-003)."""
     camp = await PublicationService.create_campaign(db, camp_in, current_user)
@@ -198,7 +198,7 @@ async def add_publications_to_campaign(
     campaign_id: uuid.UUID,
     req: AddPublicationsToCampaignRequest,
     db: AsyncSession = Depends(get_async_db),
-    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.COMMUNICATIONS_LEAD)),
+    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.COMMUNICATIONS_LEAD, UserRole.ANALYST)),
 ):
     """Vincula publicaciones a una campaña de monitoreo."""
     try:
@@ -213,7 +213,7 @@ async def set_campaign_target(
     campaign_id: uuid.UUID,
     target_in: MonitoringTargetCreate,
     db: AsyncSession = Depends(get_async_db),
-    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.COMMUNICATIONS_LEAD)),
+    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.COMMUNICATIONS_LEAD, UserRole.ANALYST)),
 ):
     """Define o actualiza la meta porcentual de interacción por unidad (REQ-PUB-004)."""
     try:

@@ -26,6 +26,7 @@ from modules.iam.service import IAMService
 from modules.shared.enums import AuditAction, UserRole
 from modules.shared.exceptions import (
     AuthenticationException,
+    AuthorizationException,
     EntityNotFoundException,
     ValidationException,
 )
@@ -162,6 +163,8 @@ async def create_user(
     try:
         user = await IAMService.create_user(db=db, user_in=user_in, current_user=current_user)
         return UserResponse.model_validate(user)
+    except AuthorizationException as e:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=e.message) from e
     except ValidationException as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.message) from e
 
@@ -202,6 +205,8 @@ async def update_user(
     try:
         user = await IAMService.update_user(db, user_id, user_in, current_user)
         return UserResponse.model_validate(user)
+    except AuthorizationException as e:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=e.message) from e
     except EntityNotFoundException as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=e.message) from e
     except ValidationException as e:
@@ -221,6 +226,8 @@ async def assign_user_roles(
     try:
         user = await IAMService.assign_roles(db, user_id, roles_in.role_names, current_user)
         return UserResponse.model_validate(user)
+    except AuthorizationException as e:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=e.message) from e
     except (EntityNotFoundException, ValidationException) as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.message) from e
 
@@ -237,6 +244,8 @@ async def deactivate_user(
     try:
         await IAMService.deactivate_user(db, user_id, current_user)
         return {"detail": "Usuario desactivado correctamente."}
+    except AuthorizationException as e:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=e.message) from e
     except EntityNotFoundException as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=e.message) from e
 
@@ -251,7 +260,7 @@ async def list_roles(
     current_user: User = Depends(get_current_user),
 ):
     """
-    Retorna el catálogo de los 4 roles del sistema y sus permisos.
+    Retorna el catálogo de roles del sistema y sus permisos.
     """
     stmt = select(Role).options(selectinload(Role.permissions)).order_by(Role.name)
     result = await db.execute(stmt)

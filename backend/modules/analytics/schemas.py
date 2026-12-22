@@ -5,6 +5,7 @@ RF-ANL-001 a RF-ANL-007 — GAMEA Social Monitor
 
 import uuid
 from datetime import UTC, date, datetime
+from modules.monitoring.schemas import AccountActivityTotals
 from pydantic import BaseModel, Field
 
 
@@ -90,6 +91,7 @@ class EmployeeCommentDetail(BaseModel):
     comment_text: str
     created_at: str | None = None
     associated_reaction: str | None = None
+    account: str | None = Field(default=None, description="Cuenta con la que comentó, si consta")
 
 
 class EmployeeAnalyticsItem(BaseModel):
@@ -103,6 +105,9 @@ class EmployeeAnalyticsItem(BaseModel):
     position: str
     facebook_account: str | None = None
     tiktok_account: str | None = None
+    accounts: list[AccountActivityTotals] = Field(
+        default_factory=list, description="Totales de cada una de sus cuentas; su suma es el total del funcionario"
+    )
     total_reactions: int = Field(default=0)
     total_comments: int = Field(default=0)
     total_shares: int = Field(default=0)

@@ -30,6 +30,8 @@ import {
 } from 'lucide-react';
 
 import { monitoringApi } from '../api/monitoring';
+import { AccountBreakdown, SocialAccountLinks } from '../components/SocialAccounts';
+import { accountsOf } from '../utils/socialAccounts';
 import { FacebookRecentPostItem, getFacebookRecentPostsApi } from '../api/publications';
 import { LISTA_DIRECCIONES, ORGANIGRAMA_GAMEA } from '../data/organigrama';
 import {
@@ -1010,18 +1012,7 @@ export const MonitoringHubPage: React.FC = () => {
                               </div>
                             </td>
                             <td style={{ padding: '14px 18px' }}>
-                              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                                {row.facebook_handle && (
-                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.78rem', color: '#60a5fa' }}>
-                                    <Facebook size={13} /> {row.facebook_handle}
-                                  </span>
-                                )}
-                                {row.tiktok_handle && (
-                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.78rem', color: '#f43f5e' }}>
-                                    <Video size={13} /> {row.tiktok_handle}
-                                  </span>
-                                )}
-                              </div>
+                              <AccountBreakdown accounts={row.accounts || []} />
                             </td>
                             <td colSpan={4} style={{ padding: '14px 18px', color: 'var(--text-muted)', fontStyle: 'italic' }}>
                               Sin publicaciones evaluadas en el rango de fechas seleccionado
@@ -1062,24 +1053,7 @@ export const MonitoringHubPage: React.FC = () => {
 
                           {/* Cuentas Vinculadas */}
                           <td style={{ padding: '12px 18px', verticalAlign: 'top' }}>
-                            {postIdx === 0 && (
-                              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                                {row.facebook_handle ? (
-                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.78rem', color: '#60a5fa' }}>
-                                    <Facebook size={13} /> {row.facebook_handle}
-                                  </span>
-                                ) : (
-                                  <span style={{ fontSize: '0.72rem', color: 'var(--text-faint)' }}>Sin Facebook</span>
-                                )}
-                                {row.tiktok_handle ? (
-                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.78rem', color: '#f43f5e' }}>
-                                    <Video size={13} /> {row.tiktok_handle}
-                                  </span>
-                                ) : (
-                                  <span style={{ fontSize: '0.72rem', color: 'var(--text-faint)' }}>Sin TikTok</span>
-                                )}
-                              </div>
-                            )}
+                            {postIdx === 0 && <AccountBreakdown accounts={row.accounts || []} />}
                           </td>
 
                           {/* Publicación */}
@@ -1357,32 +1331,10 @@ export const MonitoringHubPage: React.FC = () => {
                     <td style={{ padding: '12px 18px', color: 'var(--text-main)' }}>{person.department}</td>
                     <td style={{ padding: '12px 18px', color: 'var(--text-muted)' }}>{person.position}</td>
                     <td style={{ padding: '12px 18px' }}>
-                      {person.facebook_account ? (
-                        <a
-                          href={person.facebook_profile_url || `https://facebook.com/${person.facebook_account}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: '#60a5fa', textDecoration: 'none' }}
-                        >
-                          <Facebook size={14} /> {person.facebook_account}
-                        </a>
-                      ) : (
-                        <span style={{ color: 'var(--text-faint)' }}>-</span>
-                      )}
+                      <SocialAccountLinks platform="FACEBOOK" accounts={accountsOf(person, 'FACEBOOK')} />
                     </td>
                     <td style={{ padding: '12px 18px' }}>
-                      {person.tiktok_account ? (
-                        <a
-                          href={person.tiktok_profile_url || `https://tiktok.com/${person.tiktok_account}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: '#f43f5e', textDecoration: 'none' }}
-                        >
-                          <TikTokIcon size={14} color="#f43f5e" /> {person.tiktok_account}
-                        </a>
-                      ) : (
-                        <span style={{ color: 'var(--text-faint)' }}>-</span>
-                      )}
+                      <SocialAccountLinks platform="TIKTOK" accounts={accountsOf(person, 'TIKTOK')} />
                     </td>
                     <td style={{ padding: '12px 18px', textAlign: 'center' }}>
                       <span style={{ padding: '3px 8px', borderRadius: '4px', background: 'rgba(16, 185, 129, 0.15)', color: '#34d399', fontSize: '0.75rem', fontWeight: 700 }}>
@@ -2343,6 +2295,10 @@ export const MonitoringHubPage: React.FC = () => {
                 </div>
               </div>
 
+              <p style={{ margin: 0, fontSize: '0.74rem', color: 'var(--text-faint)' }}>
+                Si tiene varias cuentas en una red, sepárelas con punto y coma (;).
+              </p>
+
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '12px' }}>
                 <button
                   type="button"
@@ -2552,6 +2508,10 @@ export const MonitoringHubPage: React.FC = () => {
                   />
                 </div>
               </div>
+
+              <p style={{ margin: 0, fontSize: '0.74rem', color: 'var(--text-faint)' }}>
+                Aquí se corrige la cuenta principal. Para agregar, editar o quitar las demás, use la ficha del funcionario en el padrón de personal.
+              </p>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '12px' }}>
                 <button

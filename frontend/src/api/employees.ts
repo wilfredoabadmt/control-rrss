@@ -1,4 +1,5 @@
 import { apiClient } from './client';
+import type { SocialAccount } from '../types';
 
 export interface EmployeeItem {
   id: string;
@@ -14,8 +15,9 @@ export interface EmployeeItem {
   direction_name?: string;
   position_id?: string;
   position_title?: string;
-  facebook_account?: string;  // Cuenta Facebook
-  tiktok_account?: string;    // Cuenta TikTok
+  facebook_account?: string;  // Cuenta Facebook principal
+  tiktok_account?: string;    // Cuenta TikTok principal
+  social_accounts?: SocialAccount[]; // Todas; al guardar reemplaza la lista completa
   is_active: boolean;
   hire_date?: string;
   created_at: string;

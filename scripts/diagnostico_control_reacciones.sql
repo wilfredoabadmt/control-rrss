@@ -173,7 +173,7 @@ ORDER BY ie.created_at DESC;
 WITH stats AS (
     SELECT 
         (SELECT COUNT(*) FROM employees WHERE status = 'ACTIVE') AS total_funcionarios,
-        (SELECT COUNT(*) FROM social_accounts sa 
+        (SELECT COUNT(DISTINCT sa.employee_id) FROM social_accounts sa 
          JOIN social_platforms sp ON sp.id = sa.platform_id 
          WHERE sa.binding_status = 'ACTIVE' AND sp.name = 'FACEBOOK') AS funcionarios_con_fb,
         (SELECT COUNT(*) FROM publications WHERE is_monitored = true) AS posts_monitoreados,

@@ -33,6 +33,7 @@ import {
   CommentFilters,
   EmployeeAnalyticsItem,
 } from '../api/analytics';
+import { AccountBreakdown } from '../components/SocialAccounts';
 import { listPublicationsApi, PublicationItem } from '../api/publications';
 import { BarChartDirection } from '../components/charts/BarChartDirection';
 import { DonutChartReactions } from '../components/charts/DonutChartReactions';
@@ -63,24 +64,9 @@ const AnimatedCounter: React.FC<{ value: number; decimals?: number; suffix?: str
   );
 };
 
-const cleanSocialHandle = (h: string | null | undefined): string => {
-  if (!h) return '';
-  let str = h.trim();
-  if (str.startsWith('@')) str = str.slice(1);
-  if (str.includes('profile.php?id=')) {
-    const id = str.split('id=')[1]?.split('&')[0] || str;
-    return id.length > 10 ? `${id.slice(0, 10)}…` : id;
-  }
-  if (str.includes('/')) {
-    const parts = str.split('/').filter(Boolean);
-    str = parts[parts.length - 1] || str;
-  }
-  return str.length > 14 ? `${str.slice(0, 13)}…` : str;
-};
-
 export const AnalyticsDashboardPage: React.FC = () => {
   const { hasRole } = useAuth();
-  const canPurge = hasRole([UserRole.SUPER_ADMIN, UserRole.DIRECTOR]);
+  const canPurge = hasRole(UserRole.SUPER_ADMIN);
 
   // Pestaña activa principal
   const [activeTab, setActiveTab] = useState<'overview' | 'comments'>('overview');
@@ -1455,7 +1441,7 @@ export const AnalyticsDashboardPage: React.FC = () => {
                     <th>Funcionario / CI</th>
                     <th>Dirección / Sec.</th>
                     <th>Unidad / Cargo</th>
-                    <th>Redes</th>
+                    <th title="R: reacciones, C: comentarios de cada cuenta">Cuentas (R · C)</th>
                     <th>Reacc.</th>
                     <th>Coment.</th>
                     <th>Auditados</th>
@@ -1567,48 +1553,7 @@ export const AnalyticsDashboardPage: React.FC = () => {
                           </div>
                         </td>
                         <td style={{ overflow: 'hidden' }}>
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                            {emp.facebook_account ? (
-                              <span
-                                style={{
-                                  fontSize: '0.71rem',
-                                  color: '#60a5fa',
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  gap: '4px',
-                                  overflow: 'hidden',
-                                  textOverflow: 'ellipsis',
-                                  whiteSpace: 'nowrap',
-                                }}
-                                title={`Facebook: @${emp.facebook_account}`}
-                              >
-                                <span style={{ width: 5, height: 5, borderRadius: '50%', background: '#3b82f6', flexShrink: 0 }} />
-                                FB: @{cleanSocialHandle(emp.facebook_account)}
-                              </span>
-                            ) : (
-                              <span style={{ fontSize: '0.67rem', color: 'var(--text-faint)' }}>FB: No vinculada</span>
-                            )}
-                            {emp.tiktok_account ? (
-                              <span
-                                style={{
-                                  fontSize: '0.71rem',
-                                  color: '#f472b6',
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  gap: '4px',
-                                  overflow: 'hidden',
-                                  textOverflow: 'ellipsis',
-                                  whiteSpace: 'nowrap',
-                                }}
-                                title={`TikTok: @${emp.tiktok_account}`}
-                              >
-                                <span style={{ width: 5, height: 5, borderRadius: '50%', background: '#ec4899', flexShrink: 0 }} />
-                                TT: @{cleanSocialHandle(emp.tiktok_account)}
-                              </span>
-                            ) : (
-                              <span style={{ fontSize: '0.67rem', color: 'var(--text-faint)' }}>TT: No vinculada</span>
-                            )}
-                          </div>
+                          <AccountBreakdown accounts={emp.accounts || []} />
                         </td>
                         <td style={{ textAlign: 'center', fontWeight: 700, color: emp.total_reactions > 0 ? '#38bdf8' : 'var(--text-faint)', fontSize: '0.88rem' }}>
                           {emp.total_reactions}
@@ -2327,6 +2272,24 @@ export const AnalyticsDashboardPage: React.FC = () => {
               </div>
             </div>
 
+            {/* Desglose por cuenta */}
+            {modalEmployee.accounts && modalEmployee.accounts.length > 0 && (
+              <div
+                style={{
+                  background: 'rgba(0, 0, 0, 0.2)',
+                  border: '1px solid rgba(255, 255, 255, 0.06)',
+                  borderRadius: 'var(--radius-md)',
+                  padding: '12px 14px',
+                  marginBottom: '16px',
+                }}
+              >
+                <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#cbd5e1', marginBottom: '8px' }}>
+                  Actividad por cuenta
+                </div>
+                <AccountBreakdown accounts={modalEmployee.accounts} detailed />
+              </div>
+            )}
+
             {/* Lista de Comentarios */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               {modalEmployee.comments && modalEmployee.comments.length > 0 ? (
@@ -2350,7 +2313,12 @@ export const AnalyticsDashboardPage: React.FC = () => {
                         marginBottom: '6px',
                       }}
                     >
-                      <span style={{ fontWeight: 600, color: '#cbd5e1' }}>{c.post_title}</span>
+                      <span style={{ fontWeight: 600, color: '#cbd5e1' }}>
+                        {c.post_title}
+                        {c.account && (
+                          <span style={{ fontWeight: 400, color: 'var(--text-faint)' }}> · con la cuenta {c.account}</span>
+                        )}
+                      </span>
                       {c.created_at && (
                         <span>
                           {new Date(c.created_at).toLocaleString('es-BO', {

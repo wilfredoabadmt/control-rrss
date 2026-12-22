@@ -1,6 +1,6 @@
 """
 Seed de Roles y Permisos — GAMEA Social Monitor
-Principio XVII: Catálogo simplificado de 4 roles del sistema
+Principio XVII: Catálogo de roles del sistema (3 asignables + COMMUNICATIONS_LEAD, que se conserva)
 """
 
 
@@ -23,26 +23,26 @@ CONSTITUTIONAL_ROLES = [
         "name": UserRole.DIRECTOR.value,
         "description": (
             "Director / Autoridad: supervisión ejecutiva y estratégica. Consulta el tablero MAE y el "
-            "operativo, genera reportes, revisa funcionarios en solo lectura y fiscaliza la auditoría "
-            "inmutable (lectura y exportación); no administra usuarios ni modifica configuraciones."
+            "operativo, genera reportes, gestiona el padrón y los usuarios de su área y fiscaliza la "
+            "auditoría; no crea campañas ni publicaciones ni modifica la configuración."
         ),
         "is_system": True,
     },
     {
         "name": UserRole.COMMUNICATIONS_LEAD.value,
         "description": (
-            "Responsable de Comunicación: planifica y gestiona campañas de monitoreo, cuentas oficiales "
-            "y publicaciones. Consulta tableros ejecutivos y operativos, genera reportes y coordina la "
-            "comunicación institucional; no administra configuración del sistema ni ejecuta verificaciones."
+            "Responsable de Comunicación (rol anterior, vigente para quienes ya lo tienen): opera "
+            "campañas, publicaciones, cuentas y verificaciones, y gestiona usuarios. Para cuentas nuevas "
+            "se usa Operador de Monitoreo."
         ),
         "is_system": True,
     },
     {
         "name": UserRole.ANALYST.value,
         "description": (
-            "Analista de Monitoreo: ejecuta la operación diaria de la plataforma. Gestiona publicaciones "
-            "y objetivos, realiza verificaciones manuales, consulta funcionarios y produce reportes e "
-            "información de los tableros ejecutivo y operativo; sin acceso administrativo total."
+            "Operador de Monitoreo: ejecuta la operación diaria. Gestiona campañas, publicaciones, cuentas "
+            "oficiales, verificaciones y el padrón de su área, y genera reportes; no administra usuarios, "
+            "auditoría ni configuración."
         ),
         "is_system": True,
     },
@@ -96,6 +96,7 @@ ROLE_DEFAULT_PERMISSIONS: dict[str, list[str]] = {
     ],
     UserRole.COMMUNICATIONS_LEAD.value: [
         "campaigns:manage",
+        "verifications:execute",
         "publications:read",
         "publications:manage",
         "dashboard:view_executive",
@@ -104,6 +105,7 @@ ROLE_DEFAULT_PERMISSIONS: dict[str, list[str]] = {
         "employees:read",
     ],
     UserRole.ANALYST.value: [
+        "campaigns:manage",
         "verifications:execute",
         "publications:read",
         "publications:manage",

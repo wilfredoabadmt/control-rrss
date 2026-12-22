@@ -73,6 +73,13 @@ class Interaction(Base, TimestampMixin, UUIDPrimaryKeyMixin):
         nullable=True,
         comment="Nombre visible o display name del autor",
     )
+    social_account_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("social_accounts.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+        comment="Cuenta del funcionario con la que se hizo la interacción (NULL si no se pudo identificar)",
+    )
     content_text: Mapped[str | None] = mapped_column(
         Text,
         nullable=True,

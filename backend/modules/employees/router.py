@@ -24,6 +24,7 @@ from modules.employees.schemas import (
     EmployeeHistoryResponse,
     EmployeeImportReport,
     EmployeeResponse,
+    EmployeeSocialAccountResponse,
     EmployeeUpdate,
     OrganizationalUnitCreate,
     OrganizationalUnitResponse,
@@ -179,21 +180,20 @@ def _format_employee_response(emp: Employee, current_user: User) -> EmployeeResp
         pass
 
     # Redes sociales asociadas
-    fb_acc = None
-    tt_acc = None
-    try:
-        socials = getattr(emp, "social_accounts", None)
-        if socials:
-            for sa in socials:
-                p_code = getattr(getattr(sa, "platform", None), "name", "") or getattr(getattr(sa, "platform", None), "code", "")
-                url = (getattr(sa, "profile_url", None) or "").lower()
-                username = getattr(sa, "current_username", None) or ""
-                if p_code == "FACEBOOK" or "facebook" in url:
-                    fb_acc = username or getattr(sa, "profile_url", None)
-                elif p_code == "TIKTOK" or "tiktok" in url:
-                    tt_acc = username or getattr(sa, "profile_url", None)
-    except Exception:
-        pass
+    accounts: list[EmployeeSocialAccountResponse] = []
+    primary: dict[str, str | None] = {}
+    for sa in getattr(emp, "social_accounts", None) or []:
+        platform_name = sa.platform.name if sa.platform else ""
+        accounts.append(
+            EmployeeSocialAccountResponse(
+                id=sa.id,
+                platform=platform_name,
+                username=sa.current_username,
+                profile_url=sa.profile_url,
+                is_primary=platform_name not in primary,
+            )
+        )
+        primary.setdefault(platform_name, sa.current_username or sa.profile_url)
 
     def _email_token(value: str) -> str:
         tokens = (value or "").lower().split()
@@ -213,8 +213,9 @@ def _format_employee_response(emp: Employee, current_user: User) -> EmployeeResp
         parent_unit_name=parent_unit_name,
         position_id=emp.position_id,
         position_title=position_title,
-        facebook_account=fb_acc,
-        tiktok_account=tt_acc,
+        facebook_account=primary.get("FACEBOOK"),
+        tiktok_account=primary.get("TIKTOK"),
+        social_accounts=accounts,
         status=emp.status,
         is_active=emp.status == EmployeeStatus.ACTIVE.value,
         hire_date=emp.hire_date,
@@ -262,6 +263,7 @@ async def create_employee(
         emp = await EmployeeService.create_employee(db, emp_in, current_user)
         return _format_employee_response(emp, current_user)
     except ValidationException as e:
+        await db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.message) from e
     except IntegrityError as e:
         await db.rollback()
@@ -435,6 +437,7 @@ async def update_employee(
     except EntityNotFoundException as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=e.message) from e
     except ValidationException as e:
+        await db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.message) from e
 
 

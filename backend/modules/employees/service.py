@@ -8,7 +8,6 @@ Principio XX: Protección de Datos Personales
 import re
 import uuid
 
-from config import settings
 from core.audit.service import record_audit_event
 from core.cache import invalidate_all_caches
 from core.logging_config import get_correlation_id
@@ -23,7 +22,7 @@ from modules.employees.schemas import (
     PositionCreate,
 )
 from modules.iam.models import User
-from modules.shared.enums import AuditAction, BindingStatus, EmployeeStatus, UserRole
+from modules.shared.enums import AuditAction, EmployeeStatus, UserRole
 from modules.shared.exceptions import EntityNotFoundException, ValidationException
 from modules.shared.organigrama import (
     is_official_unit,
@@ -32,7 +31,8 @@ from modules.shared.organigrama import (
     official_placement,
     secretaria_of,
 )
-from modules.social_accounts.models import SocialAccount, SocialPlatform
+from modules.social_accounts.accounts import AccountBook, active_accounts_by_employee
+from modules.social_accounts.models import SocialAccount
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -266,58 +266,33 @@ class EmployeeService:
         platform_name: str,
         account_val: str | None,
     ) -> None:
-        """Vincula, actualiza o desvincula una cuenta social institucional."""
-        p_name = platform_name.upper().strip()
-        stmt_p = select(SocialPlatform).where(SocialPlatform.name == p_name)
-        platform = (await db.execute(stmt_p)).scalars().first()
-        if not platform:
-            platform = SocialPlatform(
-                name=p_name,
-                display_name=p_name.title(),
-                is_active=True,
-                api_version=settings.FACEBOOK_GRAPH_VERSION if p_name == "FACEBOOK" else "v2.0",
-            )
-            db.add(platform)
-            await db.flush()
+        """Vincula, cambia o retira la cuenta principal sin tocar las adicionales."""
+        book = await AccountBook.load(db, platform_name)
+        await book.set_primary(employee_id, account_val)
 
-        stmt_acc = select(SocialAccount).where(
-            SocialAccount.employee_id == employee_id,
-            SocialAccount.platform_id == platform.id,
-        )
-        existing_acc = (await db.execute(stmt_acc)).scalars().first()
+    @staticmethod
+    async def _save_social_accounts(
+        db: AsyncSession,
+        employee_id: str,
+        emp_in: EmployeeCreate | EmployeeUpdate,
+        user_id: str | None,
+        correlation_id: str,
+    ) -> None:
+        """Guarda las cuentas enviadas en la ficha: la lista completa o, si no vino, la principal de cada red."""
+        for platform_name, single in (("FACEBOOK", emp_in.facebook_account), ("TIKTOK", emp_in.tiktok_account)):
+            if emp_in.social_accounts is not None:
+                items = [a for a in emp_in.social_accounts if a.platform == platform_name]
+                book = await AccountBook.load(db, platform_name)
+                await book.sync(employee_id, items, user_id=user_id, correlation_id=correlation_id)
+            elif single is not None:
+                await EmployeeService._link_or_update_social_account(db, employee_id, platform_name, single)
 
-        clean_val = (account_val or "").strip()
-        if not clean_val:
-            if existing_acc:
-                existing_acc.binding_status = BindingStatus.INACTIVE.value
-            return
-
-        username = clean_val
-        if "/" in username:
-            username = username.rstrip("/").split("/")[-1]
-        username = username.lstrip("@")
-
-        profile_url = clean_val if clean_val.startswith("http") else (
-            f"https://facebook.com/{username}" if p_name == "FACEBOOK" else f"https://tiktok.com/@{username}"
-        )
-
-        if existing_acc:
-            existing_acc.current_username = username
-            # Un alias con espacios ("Aprende Marketing Conmigo") no es una dirección:
-            # se conserva el enlace registrado y el cruce usa ambos datos.
-            if not (existing_acc.profile_url and " " in username):
-                existing_acc.profile_url = profile_url
-            existing_acc.binding_status = BindingStatus.ACTIVE.value
-        else:
-            new_acc = SocialAccount(
-                employee_id=employee_id,
-                platform_id=platform.id,
-                current_username=username,
-                profile_url=profile_url,
-                binding_status=BindingStatus.ACTIVE.value,
-            )
-            db.add(new_acc)
-        await db.flush()
+    @staticmethod
+    async def _attach_social_accounts(db: AsyncSession, employees: list[Employee]) -> None:
+        """Adjunta a cada funcionario sus cuentas vigentes, la principal primero."""
+        accounts = await active_accounts_by_employee(db, [e.employee_id for e in employees])
+        for emp in employees:
+            emp.social_accounts = accounts.get(emp.employee_id, [])
 
     @staticmethod
     async def get_employee_by_id(db: AsyncSession, employee_id: str) -> Employee | None:
@@ -333,12 +308,7 @@ class EmployeeService:
         )
         emp = (await db.execute(stmt)).scalar_one_or_none()
         if emp:
-            stmt_acc = (
-                select(SocialAccount)
-                .where(SocialAccount.employee_id == emp.employee_id)
-                .options(selectinload(SocialAccount.platform))
-            )
-            emp.social_accounts = list((await db.execute(stmt_acc)).scalars().all())
+            await EmployeeService._attach_social_accounts(db, [emp])
         return emp
 
     @staticmethod
@@ -423,12 +393,11 @@ class EmployeeService:
         await db.flush()
 
         # Vincular redes sociales para que interactúe de inmediato con publicaciones
-        if emp_in.facebook_account:
-            await EmployeeService._link_or_update_social_account(db, emp_id, "FACEBOOK", emp_in.facebook_account)
-        if emp_in.tiktok_account:
-            await EmployeeService._link_or_update_social_account(db, emp_id, "TIKTOK", emp_in.tiktok_account)
-
         cid = correlation_id or get_correlation_id()
+        await EmployeeService._save_social_accounts(
+            db, emp_id, emp_in, str(current_user.id) if current_user else None, cid
+        )
+
         await record_audit_event(
             db=db,
             action=AuditAction.CREATE,
@@ -635,10 +604,7 @@ class EmployeeService:
             db.add(history_entry)
 
         # Actualizar redes sociales si se enviaron
-        if emp_in.facebook_account is not None:
-            await EmployeeService._link_or_update_social_account(db, emp.employee_id, "FACEBOOK", emp_in.facebook_account)
-        if emp_in.tiktok_account is not None:
-            await EmployeeService._link_or_update_social_account(db, emp.employee_id, "TIKTOK", emp_in.tiktok_account)
+        await EmployeeService._save_social_accounts(db, emp.employee_id, emp_in, str(current_user.id), cid)
 
         await record_audit_event(
             db=db,
@@ -972,17 +938,6 @@ class EmployeeService:
         employees = list((await db.execute(query)).scalars().all())
 
         if employees:
-            emp_ids = [e.employee_id for e in employees]
-            stmt_acc = (
-                select(SocialAccount)
-                .where(SocialAccount.employee_id.in_(emp_ids))
-                .options(selectinload(SocialAccount.platform))
-            )
-            accounts = list((await db.execute(stmt_acc)).scalars().all())
-            acc_by_emp: dict[str, list[SocialAccount]] = {}
-            for acc in accounts:
-                acc_by_emp.setdefault(acc.employee_id, []).append(acc)
-            for e in employees:
-                e.social_accounts = acc_by_emp.get(e.employee_id, [])
+            await EmployeeService._attach_social_accounts(db, employees)
 
         return employees, total

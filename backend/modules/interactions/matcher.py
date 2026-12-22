@@ -12,6 +12,7 @@ from modules.employees.models import Employee
 from modules.interactions.models import Interaction
 from modules.shared.enums import BindingStatus, EmployeeStatus
 from modules.shared.name_matching import extract_social_handle
+from modules.social_accounts.accounts import EmployeeAccounts, is_active, payload_profile_url
 from modules.social_accounts.models import SocialAccount
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -39,7 +40,8 @@ class MatchContext:
     emp_by_ci: dict[str, Employee] = field(default_factory=dict)
     accounts_by_platform: dict[uuid.UUID | None, list[SocialAccount]] = field(default_factory=dict)
     account_by_ext_id: dict[tuple[uuid.UUID | None, str], SocialAccount] = field(default_factory=dict)
-    account_by_emp_plat: dict[tuple[str, uuid.UUID | None], SocialAccount] = field(default_factory=dict)
+    # Todas las cuentas del funcionario en la plataforma, también las retiradas de su ficha
+    accounts_by_emp_plat: dict[tuple[str, uuid.UUID | None], list[SocialAccount]] = field(default_factory=dict)
 
 
 class InteractionMatcher:
@@ -63,28 +65,30 @@ class InteractionMatcher:
 
         stmt_accs = (
             select(SocialAccount)
-            .where(SocialAccount.binding_status == BindingStatus.ACTIVE.value)
+            .order_by(SocialAccount.created_at)
             .options(selectinload(SocialAccount.employee))
         )
         all_accounts = list((await db.execute(stmt_accs)).scalars().all())
 
         accounts_by_platform: dict[uuid.UUID | None, list[SocialAccount]] = {}
         account_by_ext_id: dict[tuple[uuid.UUID | None, str], SocialAccount] = {}
-        account_by_emp_plat: dict[tuple[str, uuid.UUID | None], SocialAccount] = {}
+        accounts_by_emp_plat: dict[tuple[str, uuid.UUID | None], list[SocialAccount]] = {}
 
         for acc in all_accounts:
+            if acc.employee_id:
+                accounts_by_emp_plat.setdefault((str(acc.employee_id).strip(), acc.platform_id), []).append(acc)
+            if acc.binding_status != BindingStatus.ACTIVE.value:
+                continue
             accounts_by_platform.setdefault(acc.platform_id, []).append(acc)
             if acc.external_user_id:
                 account_by_ext_id[(acc.platform_id, str(acc.external_user_id).strip())] = acc
-            if acc.employee_id:
-                account_by_emp_plat[(str(acc.employee_id).strip(), acc.platform_id)] = acc
 
         return MatchContext(
             active_employees=active_employees,
             emp_by_ci=emp_by_ci,
             accounts_by_platform=accounts_by_platform,
             account_by_ext_id=account_by_ext_id,
-            account_by_emp_plat=account_by_emp_plat,
+            accounts_by_emp_plat=accounts_by_emp_plat,
         )
 
     @staticmethod
@@ -166,7 +170,7 @@ class InteractionMatcher:
                     )
                     .options(selectinload(SocialAccount.employee))
                 )
-                account = (await db.execute(stmt)).scalar_one_or_none()
+                account = (await db.execute(stmt)).scalars().first()
 
         # 3. Si no coincide por ID externo, probar coincidencia por username/handle/URL en SocialAccount
         if not account:
@@ -185,6 +189,8 @@ class InteractionMatcher:
 
             import re
             clean_name_pure = re.sub(r"[^a-z]", "", clean_name)
+            # Una coincidencia parcial con la cuenta de otra persona no debe ganarle a la exacta
+            partial: SocialAccount | None = None
             for cand in candidates:
                 cand_handle = (cand.current_username or "").lstrip("@").lower()
                 clean_cand_h = extract_social_handle(cand.current_username).lower()
@@ -200,10 +206,10 @@ class InteractionMatcher:
                         break
                     # Coincidencia pura sin dígitos o símbolos (ej: @markpatzi88 vs Mark Patzi)
                     cand_pure = re.sub(r"[^a-z]", "", clean_cand_h or cand_handle)
-                    if len(cand_pure) >= 5 and len(clean_name_pure) >= 5:
-                        if cand_pure == clean_name_pure or cand_pure in clean_name_pure or clean_name_pure in cand_pure:
-                            account = cand
-                            break
+                    if partial is None and len(cand_pure) >= 5 and len(clean_name_pure) >= 5:
+                        if cand_pure in clean_name_pure or clean_name_pure in cand_pure:
+                            partial = cand
+            account = account or partial
 
         if account and account.employee and account.employee.status == EmployeeStatus.ACTIVE.value:
             return MatchResult(
@@ -233,20 +239,28 @@ class InteractionMatcher:
                 # Enlazar o asociar la cuenta social de forma automática
                 emp_acc = None
                 if context:
-                    emp_acc = context.account_by_emp_plat.get((emp.employee_id, interaction.platform_id))
+                    registered = context.accounts_by_emp_plat.setdefault((emp.employee_id, interaction.platform_id), [])
                 else:
                     stmt_exist = select(SocialAccount).where(
                         SocialAccount.employee_id == emp.employee_id,
                         SocialAccount.platform_id == interaction.platform_id,
                     )
-                    emp_acc = (await db.execute(stmt_exist)).scalar_one_or_none()
+                    registered = list((await db.execute(stmt_exist)).scalars().all())
 
-                if emp_acc:
-                    if not emp_acc.external_user_id and not is_anon_id:
+                active = [a for a in registered if is_active(a)]
+                if active:
+                    platform_name = active[0].platform.name if active[0].platform else ""
+                    emp_acc = EmployeeAccounts(platform_name, active).resolve(
+                        None if is_anon_id else raw_author_id,
+                        author_name,
+                        payload_profile_url(interaction.raw_payload_ref),
+                    )
+                    # Con varias cuentas el nombre no dice de cuál es el ID: solo se aprende si es la única
+                    if emp_acc and len(active) == 1 and not emp_acc.external_user_id and not is_anon_id:
                         emp_acc.external_user_id = raw_author_id
                         if context:
                             context.account_by_ext_id[(interaction.platform_id, raw_author_id)] = emp_acc
-                else:
+                elif not registered:
                     emp_acc = SocialAccount(
                         employee_id=emp.employee_id,
                         platform_id=interaction.platform_id,
@@ -255,12 +269,13 @@ class InteractionMatcher:
                         binding_status=BindingStatus.ACTIVE.value,
                     )
                     db.add(emp_acc)
+                    await db.flush()
+                    await db.refresh(emp_acc, ["platform"])
                     if context:
-                        context.account_by_emp_plat[(emp.employee_id, interaction.platform_id)] = emp_acc
+                        registered.append(emp_acc)
                         if not is_anon_id:
                             context.account_by_ext_id[(interaction.platform_id, raw_author_id)] = emp_acc
                         context.accounts_by_platform.setdefault(interaction.platform_id, []).append(emp_acc)
-                    await db.flush()
 
                 return MatchResult(
                     status=MatchStatus.MATCHED,

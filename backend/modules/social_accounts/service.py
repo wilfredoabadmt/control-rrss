@@ -14,11 +14,11 @@ from modules.employees.models import Employee
 from modules.iam.models import User
 from modules.shared.enums import AuditAction, BindingStatus
 from modules.shared.exceptions import EntityNotFoundException, ValidationException
+from modules.social_accounts.accounts import AccountBook, AccountKeys, is_active, parse_account
 from modules.social_accounts.models import (
     InstitutionalAccount,
     SocialAccount,
     SocialPlatform,
-    UsernameHistory,
 )
 from modules.social_accounts.schemas import (
     BindSocialAccountRequest,
@@ -55,40 +55,20 @@ class SocialAccountService:
         if not plat:
             raise EntityNotFoundException("SocialPlatform", str(req.platform_id))
 
-        # 3. Validar si el funcionario ya tiene cuenta activa en esta plataforma
-        stmt_active = select(SocialAccount).where(
-            SocialAccount.employee_id == req.employee_id,
-            SocialAccount.platform_id == req.platform_id,
-            SocialAccount.binding_status == BindingStatus.ACTIVE.value,
-        )
-        already_active = (await db.execute(stmt_active)).scalar_one_or_none()
-        if already_active:
+        # 3. La cuenta no puede repetirse en la ficha ni pertenecer a otro funcionario
+        username, profile_url = parse_account(plat.name, req.current_username, req.profile_url)
+        if not username:
+            raise ValidationException("Indique el usuario o el enlace de la cuenta.")
+        if req.current_username.strip().lstrip("@") == username:
+            username = req.current_username.strip()
+        book = await AccountBook.load(db, plat)
+        keys = AccountKeys.build(plat.name, username, profile_url, req.external_user_id)
+        existing = book.find(req.employee_id, keys)
+        if existing and is_active(existing):
             raise ValidationException(
-                f"El funcionario '{req.employee_id}' ya posee una cuenta activa vinculada en {plat.display_name}."
+                f"La cuenta '{username}' ya está registrada para el funcionario '{req.employee_id}'."
             )
-
-        # 4. Validar unicidad del external_user_id si se proporciona
-        if req.external_user_id:
-            stmt_uniq_ext = select(SocialAccount).where(
-                SocialAccount.platform_id == req.platform_id,
-                SocialAccount.external_user_id == req.external_user_id,
-                SocialAccount.binding_status == BindingStatus.ACTIVE.value,
-            )
-            existing_ext = (await db.execute(stmt_uniq_ext)).scalar_one_or_none()
-            if existing_ext:
-                raise ValidationException(
-                    f"El identificador social '{req.external_user_id}' ya se encuentra vinculado a otro funcionario."
-                )
-
-        account = SocialAccount(
-            employee_id=req.employee_id,
-            platform_id=req.platform_id,
-            external_user_id=req.external_user_id,
-            current_username=req.current_username.strip(),
-            profile_url=req.profile_url,
-            binding_status=BindingStatus.ACTIVE.value,
-        )
-        db.add(account)
+        account = await book.add(req.employee_id, username, profile_url, req.external_user_id)
 
         await record_audit_event(
             db=db,
@@ -167,18 +147,9 @@ class SocialAccountService:
             return account
 
         prev_username = account.current_username
-        account.current_username = new_val
         cid = get_correlation_id()
-
-        history_entry = UsernameHistory(
-            social_account_id=account.id,
-            previous_username=prev_username,
-            new_username=new_val,
-            recorded_by_user_id=str(current_user.id),
-            correlation_id=cid,
-        )
-        account.username_history.append(history_entry)
-        db.add(history_entry)
+        book = await AccountBook.load(db, account.platform)
+        await book.rename(account, new_val, user_id=str(current_user.id), correlation_id=cid)
 
         await record_audit_event(
             db=db,

@@ -118,11 +118,12 @@ class SocialPlatformType(StrEnum):
 
 class UserRole(StrEnum):
     """
-    Roles del sistema (4 roles simplificados).
+    Roles del sistema: 3 para asignar y 1 anterior que sigue vigente.
     - SUPER_ADMIN: Administrador del Sistema (control total sobre usuarios, seguridad y configuración).
-    - DIRECTOR: Director / Autoridad (supervisión ejecutiva, tablero MAE, reportes, funcionarios y auditoría en solo lectura).
-    - COMMUNICATIONS_LEAD: Responsable de Comunicación (campañas, cuentas oficiales, publicaciones y usuarios).
-    - ANALYST: Analista de Monitoreo (operación, extracción de datos, verificaciones y funcionarios).
+    - DIRECTOR: Director / Autoridad (supervisión, reportes, auditoría, padrón y usuarios de su área).
+    - ANALYST: Operador de Monitoreo (campañas, publicaciones, cuentas, verificaciones y padrón).
+    - COMMUNICATIONS_LEAD: rol anterior. Ya no se ofrece al crear usuarios porque ANALYST cubre su
+      operación, pero NO debe eliminarse: hay cuentas en producción que lo usan.
     """
     SUPER_ADMIN = "SUPER_ADMIN"
     DIRECTOR = "DIRECTOR"

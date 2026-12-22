@@ -212,7 +212,7 @@ const QUICK_GUIDES: Record<string, QuickGuide> = {
     summary: 'Control de cuentas de usuario del sistema y credenciales de redes sociales.',
     roleAdvice: {
       general: [
-        'Crea las cuentas de acceso de Directores y Analistas asignándoles su área de trabajo.',
+        'Crea las cuentas de acceso de Directores y Operadores asignándoles su área de trabajo.',
         'En la pestaña "Conectores", renueva los Tokens de Facebook Graph API cuando expiren.',
         'Supervisa la asignación de roles y permisos de acceso al sistema.',
       ],
@@ -222,14 +222,14 @@ const QUICK_GUIDES: Record<string, QuickGuide> = {
         'Administra los cambios de contraseña y bloqueos preventivos por seguridad.',
       ],
       director: [
-        'En esta sección puedes ver los conectores activos y tus datos de cuenta.',
-        'Si necesitas que un analista de tu oficina tenga acceso, solicítalo al Administrador del Sistema.',
+        'En esta sección creas y editas las cuentas de acceso, excepto las de administradores.',
+        'Si alguien de tu oficina necesita acceso, crea su usuario con el rol Operador de Monitoreo y su unidad.',
         'Comprueba que tu usuario tenga asignada correctamente tu Dirección oficial.',
       ],
       operator: [
         'Consulta el estado de las credenciales de Facebook y TikTok.',
         'Si un token expira, notifica al Administrador del Sistema para su renovación inmediata.',
-        'Verifica que tus permisos de Analista de Monitoreo te permitan registrar verificaciones.',
+        'Verifica que tus permisos de Operador de Monitoreo te permitan registrar verificaciones.',
       ],
     },
   },
@@ -472,7 +472,7 @@ export const SectionGuideBanner: React.FC<SectionGuideBannerProps> = ({
           { id: 'general', label: 'Guía General', icon: HelpCircle },
           { id: 'superadmin', label: '⚡ Como Administrador del Sistema', icon: Zap },
           { id: 'director', label: '🏛️ Como Director / Autoridad', icon: UserCheck },
-          { id: 'operator', label: '✍️ Como Analista de Monitoreo', icon: Users },
+          { id: 'operator', label: '✍️ Como Operador de Monitoreo', icon: Users },
         ].map((tab) => {
           const isCurrent = perspective === tab.id;
           return (

@@ -1,6 +1,7 @@
 import React from 'react';
 import { BookOpen, LogOut, Menu, User } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { formatUserRole } from '../utils/formatters';
 
 interface HeaderProps {
   title: string;
@@ -10,6 +11,7 @@ interface HeaderProps {
 
 export const Header: React.FC<HeaderProps> = ({ title, onToggleSidebar, onOpenManual }) => {
   const { user, logout } = useAuth();
+  const roleLabel = user?.roles?.length ? user.roles.map(formatUserRole).join(', ') : 'Sin rol asignado';
 
   return (
     <header className="app-header">
@@ -56,7 +58,7 @@ export const Header: React.FC<HeaderProps> = ({ title, onToggleSidebar, onOpenMa
         )}
 
         {/* User Pill Adaptable */}
-        <div className="header-user-pill" title={`${user?.full_name || 'Funcionario'} (${user?.roles?.join(', ') || 'ANALYST'})`}>
+        <div className="header-user-pill" title={`${user?.full_name || 'Funcionario'} (${roleLabel})`}>
           <div className="header-user-avatar">
             <User size={16} />
           </div>
@@ -65,7 +67,7 @@ export const Header: React.FC<HeaderProps> = ({ title, onToggleSidebar, onOpenMa
               {user?.full_name || 'Funcionario GAMEA'}
             </div>
             <div className="header-user-roles">
-              {user?.roles?.join(', ') || 'ANALYST'}
+              {roleLabel}
             </div>
           </div>
         </div>

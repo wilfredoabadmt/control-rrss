@@ -217,6 +217,37 @@ export interface ConnectorsDiagnosticResponse {
   total_missing_variables: number;
 }
 
+export type SocialPlatform = 'FACEBOOK' | 'TIKTOK';
+
+export interface SocialAccount {
+  id?: string;
+  platform: SocialPlatform;
+  username: string;
+  profile_url?: string | null;
+  is_primary?: boolean;
+}
+
+/** Actividad de una cuenta del funcionario. Sin `account_id`: capturas que no indican la cuenta usada. */
+export interface AccountActivity {
+  account_id?: string | null;
+  platform: SocialPlatform;
+  username?: string | null;
+  profile_url?: string | null;
+  total_reactions: number;
+  total_comments: number;
+  total_shares: number;
+}
+
+/** Lo que hizo una cuenta concreta en una publicación. */
+export interface PostAccountActivity {
+  account_id?: string | null;
+  username?: string | null;
+  reaction_type?: string | null;
+  comment_text?: string | null;
+  comment_created_at?: string | null;
+  shared?: boolean;
+}
+
 export interface MonitoredPerson {
   ci: string;
   first_name: string;
@@ -229,6 +260,7 @@ export interface MonitoredPerson {
   facebook_profile_url?: string;
   tiktok_account?: string;
   tiktok_profile_url?: string;
+  social_accounts?: SocialAccount[];
   status: string;
   created_at: string;
 }
@@ -281,6 +313,7 @@ export interface ActivityMatrixPersonPost {
   epistemic_status_display: string;
   capture_source?: string;
   capture_method?: string;
+  accounts?: PostAccountActivity[];
 }
 
 export interface ActivityMatrixRow {
@@ -290,6 +323,7 @@ export interface ActivityMatrixRow {
   position: string;
   facebook_handle?: string;
   tiktok_handle?: string;
+  accounts?: AccountActivity[];
   total_reactions: number;
   total_comments: number;
   total_shares?: number;

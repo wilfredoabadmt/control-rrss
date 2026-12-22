@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Building,
-  Check,
   CheckCircle2,
   Facebook,
   Globe,
@@ -44,76 +43,152 @@ export interface RoleMeta {
   summary: string;
   functions: string[];
   restrictions: string;
-  scope?: string;
+  /** false: rol anterior que conservan quienes ya lo tienen, pero que no se ofrece al crear usuarios. */
+  assignable: boolean;
 }
 
+// Los textos describen lo que el servidor autoriza (require_roles en cada router del backend).
 export const ROLE_DEFINITIONS: RoleMeta[] = [
   {
     role: 'SUPER_ADMIN',
     name: 'Administrador del Sistema',
-    level: 'Nivel 1 — Control total',
+    level: 'Control total',
     color: '#38bdf8',
     bg: 'rgba(56, 189, 248, 0.1)',
     border: 'rgba(56, 189, 248, 0.35)',
-    summary: 'Controla toda la plataforma: usuarios, seguridad y conexión con las redes sociales oficiales.',
+    summary: 'Configura la plataforma y administra las cuentas de acceso. Asígnelo solo al personal técnico responsable.',
     functions: [
-      'Crea, edita y desactiva usuarios, restablece contraseñas y asigna roles.',
-      'Configura las conexiones con Facebook y TikTok (tokens y credenciales de acceso).',
-      'Administra las políticas de seguridad y revisa la auditoría del sistema.',
-      'Supervisa la nómina de funcionarios y la configuración general.',
+      'Crea y edita cualquier usuario, incluidos otros administradores.',
+      'Configura la conexión con Facebook y TikTok.',
+      'Revisa las políticas de seguridad y la auditoría.',
+      'Puede hacer todo lo que hacen los demás roles.',
     ],
-    restrictions: 'Acceso total sin restricciones.',
+    restrictions: 'Ninguna.',
+    assignable: true,
   },
   {
     role: 'DIRECTOR',
     name: 'Director / Autoridad',
-    level: 'Nivel 2 — Supervisión ejecutiva',
+    level: 'Supervisión',
     color: '#c084fc',
     bg: 'rgba(192, 132, 252, 0.1)',
     border: 'rgba(192, 132, 252, 0.35)',
-    summary: 'Autoridad institucional: supervisa resultados globales, el Tablero de Decisiones (MAE), reportes, funcionarios y la auditoría del sistema.',
+    summary: 'Supervisa resultados y personal. Para autoridades y jefaturas que revisan, pero no operan el monitoreo.',
     functions: [
-      'Consulta el Tablero de Decisiones MAE y las métricas ejecutivas de todas las áreas.',
-      'Descarga reportes oficiales y revisa el avance de campañas y publicaciones.',
-      'Supervisa el padrón de funcionarios y movimientos organizacionales en modo consulta.',
-      'Fiscaliza la auditoría inmutable: consulta la bitácora de actividad y exporta evidencias.',
-      'Puede gestionar usuarios autorizados.',
+      'Consulta los tableros, las campañas y las publicaciones.',
+      'Genera y descarga reportes.',
+      'Gestiona el padrón de funcionarios.',
+      'Crea y edita usuarios, excepto administradores.',
+      'Consulta y exporta la auditoría.',
     ],
-    restrictions: 'No crea ni modifica campañas, publicaciones, funcionarios, verificaciones, conexiones de redes sociales ni políticas de seguridad.',
+    restrictions: 'No crea campañas ni publicaciones, no vincula cuentas, no registra verificaciones y no cambia la configuración.',
+    assignable: true,
+  },
+  {
+    role: 'ANALYST',
+    name: 'Operador de Monitoreo',
+    level: 'Trabajo diario',
+    color: '#60a5fa',
+    bg: 'rgba(96, 165, 250, 0.1)',
+    border: 'rgba(96, 165, 250, 0.35)',
+    summary: 'Realiza el trabajo diario de monitoreo y comunicación. Es el rol habitual para la mayoría de los usuarios.',
+    functions: [
+      'Crea campañas y registra publicaciones oficiales.',
+      'Vincula cuentas de redes sociales, personales e institucionales.',
+      'Registra reacciones y realiza verificaciones.',
+      'Gestiona el padrón de funcionarios.',
+      'Genera y descarga reportes.',
+    ],
+    restrictions: 'No administra usuarios, no consulta la auditoría y no cambia la configuración.',
+    assignable: true,
   },
   {
     role: 'COMMUNICATIONS_LEAD',
     name: 'Responsable de Comunicación',
-    level: 'Nivel 3 — Gestión de comunicación',
+    level: 'Rol anterior',
     color: '#fbbf24',
     bg: 'rgba(251, 191, 36, 0.1)',
     border: 'rgba(251, 191, 36, 0.35)',
-    summary: 'Encargado de la estrategia de difusión: campañas, cuentas oficiales y publicaciones.',
+    summary: 'Equivale a un Operador de Monitoreo que además crea y edita usuarios. Ya no se asigna a usuarios nuevos.',
     functions: [
-      'Crea y administra campañas institucionales y publicaciones oficiales.',
-      'Vincula cuentas de redes sociales y asigna hashtags o temas de seguimiento.',
-      'Revisa resultados de difusión y genera reportes.',
-      'Puede gestionar usuarios autorizados.',
+      'Realiza todas las tareas del Operador de Monitoreo.',
+      'Crea y edita usuarios, excepto administradores.',
     ],
-    restrictions: 'No accede a la auditoría de seguridad, no ejecuta verificaciones ni modifica la configuración técnica del sistema.',
-  },
-  {
-    role: 'ANALYST',
-    name: 'Analista de Monitoreo',
-    level: 'Nivel 4 — Operación y análisis',
-    color: '#60a5fa',
-    bg: 'rgba(96, 165, 250, 0.1)',
-    border: 'rgba(96, 165, 250, 0.35)',
-    summary: 'Opera el monitoreo diario de redes sociales, extrae datos y realiza verificaciones.',
-    functions: [
-      'Gestiona el monitoreo de publicaciones e interacciones y el pipeline de extracción de datos.',
-      'Verifica actividades de funcionarios contra la nómina y cuentas registradas.',
-      'Registra y clasifica evidencias cuando las redes sociales presentan restricciones.',
-      'Consulta el padrón de funcionarios y genera reportes.',
-    ],
-    restrictions: 'No administra usuarios ni configuración, no accede a la auditoría de seguridad y no modifica el padrón de funcionarios.',
+    restrictions: 'No consulta la auditoría y no cambia la configuración.',
+    assignable: false,
   },
 ];
+
+const ASSIGNABLE_ROLES = ROLE_DEFINITIONS.filter((r) => r.assignable);
+
+// Orden de columnas: Administrador, Director, Operador.
+const ROLE_CAPABILITIES: [string, boolean, boolean, boolean][] = [
+  ['Consultar tableros, campañas y publicaciones', true, true, true],
+  ['Generar y descargar reportes', true, true, true],
+  ['Gestionar el padrón de funcionarios', true, true, true],
+  ['Crear campañas y registrar publicaciones', true, false, true],
+  ['Vincular cuentas de redes sociales', true, false, true],
+  ['Registrar reacciones y verificaciones', true, false, true],
+  ['Crear y editar usuarios', true, true, false],
+  ['Consultar y exportar la auditoría', true, true, false],
+  ['Nombrar o modificar administradores', true, false, false],
+  ['Configurar conexiones y seguridad', true, false, false],
+];
+
+interface RoleSelectorProps {
+  name: string;
+  value: string[];
+  options: RoleMeta[];
+  onChange: (roles: string[]) => void;
+}
+
+/** Selector de un único rol. Un usuario antiguo con varios roles los conserva mientras no se elija otro. */
+const RoleSelector: React.FC<RoleSelectorProps> = ({ name, value, options, onChange }) => (
+  <fieldset className="form-group" style={{ marginBottom: '18px', border: 'none', padding: 0, minWidth: 0 }}>
+    <legend className="form-label" style={{ padding: 0, marginBottom: '8px' }}>Rol del usuario *</legend>
+    {value.length > 1 && (
+      <p style={{ fontSize: '0.78rem', color: '#fbbf24', margin: '0 0 8px', lineHeight: 1.45 }}>
+        Este usuario tiene varios roles: {value.map(formatUserRole).join(', ')}. Los conservará si no cambia nada; al elegir uno,
+        quedará solo con ese.
+      </p>
+    )}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+      {options.map((r) => {
+        const isSelected = value.length === 1 && value[0] === r.role;
+        return (
+          <label
+            key={r.role}
+            style={{
+              padding: '10px 12px',
+              borderRadius: 'var(--radius-sm)',
+              border: `1px solid ${isSelected ? r.color : 'var(--border-subtle)'}`,
+              background: isSelected ? r.bg : 'rgba(15, 23, 42, 0.4)',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: '10px',
+            }}
+          >
+            <input
+              type="radio"
+              name={name}
+              value={r.role}
+              checked={isSelected}
+              onChange={() => onChange([r.role])}
+              style={{ marginTop: '3px', accentColor: r.color, flexShrink: 0 }}
+            />
+            <span>
+              <span style={{ display: 'block', fontSize: '0.84rem', fontWeight: 700, color: '#fff' }}>{r.name}</span>
+              <span style={{ display: 'block', fontSize: '0.76rem', color: 'var(--text-muted)', marginTop: '2px', lineHeight: 1.4 }}>
+                {r.summary}
+              </span>
+            </span>
+          </label>
+        );
+      })}
+    </div>
+  </fieldset>
+);
 
 export const AdminPage: React.FC = () => {
   const { hasRole } = useAuth();
@@ -148,6 +223,7 @@ export const AdminPage: React.FC = () => {
   const [editAssignedDirection, setEditAssignedDirection] = useState('');
   const [editAssignedUnit, setEditAssignedUnit] = useState('');
   const [editRoles, setEditRoles] = useState<string[]>([]);
+  const [editOriginalRoles, setEditOriginalRoles] = useState<string[]>([]);
   const [editIsActive, setEditIsActive] = useState<boolean>(true);
   const [submittingEdit, setSubmittingEdit] = useState(false);
 
@@ -236,6 +312,7 @@ export const AdminPage: React.FC = () => {
     setEditEmail(user.email);
     setEditFullName(user.full_name);
     setEditRoles(user.roles.map((r) => r.name));
+    setEditOriginalRoles(user.roles.map((r) => r.name));
     setEditIsActive(user.is_active);
     const initialWsType = user.workspace_type || (user.assigned_unit ? 'UNIT' : user.assigned_direction ? 'DIRECTION' : 'AUTONOMOUS');
     setEditWorkspaceType(initialWsType);
@@ -307,14 +384,14 @@ export const AdminPage: React.FC = () => {
     }
   };
 
-  const toggleRoleSelection = (role: string, current: string[], setter: (r: string[]) => void) => {
-    if (current.includes(role)) {
-      if (current.length === 1) return; // Mínimo 1 rol
-      setter(current.filter((r) => r !== role));
-    } else {
-      setter([...current, role]);
-    }
-  };
+  // El servidor solo permite a un Administrador nombrar o modificar administradores.
+  const isAdminUser = (user: UserAdminItem) => user.roles.some((r) => r.name === UserRole.SUPER_ADMIN);
+  const canGrant = (r: RoleMeta) => isSuperAdmin || r.role !== UserRole.SUPER_ADMIN;
+  const createRoleOptions = ASSIGNABLE_ROLES.filter(canGrant);
+  // Al editar también se muestra el rol anterior si el usuario ya lo tiene.
+  const editRoleOptions = ROLE_DEFINITIONS.filter(
+    (r) => canGrant(r) && (r.assignable || editOriginalRoles.includes(r.role))
+  );
 
   const filteredUsers = users.filter((u) => {
     if (!search) return true;
@@ -323,7 +400,7 @@ export const AdminPage: React.FC = () => {
       u.full_name.toLowerCase().includes(term) ||
       u.email.toLowerCase().includes(term) ||
       (u.assigned_direction && u.assigned_direction.toLowerCase().includes(term)) ||
-      u.roles.some((r) => r.name.toLowerCase().includes(term))
+      u.roles.some((r) => r.name.toLowerCase().includes(term) || formatUserRole(r.name).toLowerCase().includes(term))
     );
   });
 
@@ -585,12 +662,12 @@ export const AdminPage: React.FC = () => {
                       background: 'rgba(15, 23, 42, 0.4)',
                     }}
                   >
-                    <th style={{ padding: '14px 20px', fontWeight: 600 }}>USUARIO / CORREO</th>
-                    <th style={{ padding: '14px 20px', fontWeight: 600 }}>NOMBRE COMPLETO</th>
-                    <th style={{ padding: '14px 20px', fontWeight: 600 }}>ROLES DEL SISTEMA</th>
-                    <th style={{ padding: '14px 20px', fontWeight: 600 }}>ÁREA / PANEL ASIGNADO</th>
-                    <th style={{ padding: '14px 20px', fontWeight: 600 }}>ESTADO</th>
-                    <th style={{ padding: '14px 20px', textAlign: 'right', fontWeight: 600 }}>ACCIONES</th>
+                    <th style={{ padding: '14px 12px', fontWeight: 600 }}>USUARIO / CORREO</th>
+                    <th style={{ padding: '14px 12px', fontWeight: 600 }}>NOMBRE COMPLETO</th>
+                    <th style={{ padding: '14px 12px', fontWeight: 600 }}>ROL</th>
+                    <th style={{ padding: '14px 12px', fontWeight: 600 }}>ÁREA / PANEL ASIGNADO</th>
+                    <th style={{ padding: '14px 12px', fontWeight: 600 }}>ESTADO</th>
+                    <th style={{ padding: '14px 12px', textAlign: 'right', fontWeight: 600 }}>ACCIONES</th>
                   </tr>
                 </thead>
                 <tbody style={{ fontSize: '0.86rem' }}>
@@ -602,7 +679,7 @@ export const AdminPage: React.FC = () => {
                         transition: 'background 0.2s',
                       }}
                     >
-                      <td style={{ padding: '14px 20px' }}>
+                      <td style={{ padding: '14px 12px' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                           <div
                             style={{
@@ -629,11 +706,11 @@ export const AdminPage: React.FC = () => {
                         </div>
                       </td>
 
-                      <td style={{ padding: '14px 20px', color: '#e2e8f0', fontWeight: '500' }}>
+                      <td style={{ padding: '14px 12px', color: '#e2e8f0', fontWeight: '500' }}>
                         {u.full_name}
                       </td>
 
-                      <td style={{ padding: '14px 20px' }}>
+                      <td style={{ padding: '14px 12px' }}>
                         <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                           {u.roles.map((r) => {
                             const meta = ROLE_DEFINITIONS.find((rd) => rd.role === r.name);
@@ -653,7 +730,7 @@ export const AdminPage: React.FC = () => {
                                   gap: '4px',
                                 }}
                               >
-                                {meta ? meta.name.split(' ')[0] : formatUserRole(r.name)}
+                                {formatUserRole(r.name)}
                               </span>
                             );
                           })}
@@ -661,7 +738,7 @@ export const AdminPage: React.FC = () => {
                       </td>
 
                       {/* ÁREA / ESPACIO ASIGNADO */}
-                      <td style={{ padding: '14px 20px' }}>
+                      <td style={{ padding: '14px 12px' }}>
                         {u.workspace_type === 'GLOBAL' ? (
                           <span
                             style={{
@@ -739,18 +816,21 @@ export const AdminPage: React.FC = () => {
                         )}
                       </td>
 
-                      <td style={{ padding: '14px 20px' }}>
+                      <td style={{ padding: '14px 12px' }}>
                         <span className={`badge ${u.is_active ? 'badge-success' : 'badge-warning'}`}>
                           {u.is_active ? 'ACTIVO' : 'INACTIVO'}
                         </span>
                       </td>
 
-                      <td style={{ padding: '14px 20px', textAlign: 'right' }}>
+                      <td style={{ padding: '14px 12px', textAlign: 'right' }}>
+                        {isAdminUser(u) && !isSuperAdmin ? (
+                          <span style={{ fontSize: '0.76rem', color: 'var(--text-faint)' }}>Solo un administrador</span>
+                        ) : (
                         <div style={{ display: 'inline-flex', gap: '8px' }}>
                           {/* Botón Editar Usuario */}
                           <button
                             onClick={() => handleOpenEdit(u)}
-                            title="Editar datos, roles y credenciales"
+                            title="Editar datos, rol y contraseña"
                             style={{
                               background: 'rgba(6, 182, 212, 0.12)',
                               border: '1px solid rgba(6, 182, 212, 0.35)',
@@ -793,6 +873,7 @@ export const AdminPage: React.FC = () => {
                             <span>{u.is_active ? 'Desactivar' : 'Activar'}</span>
                           </button>
                         </div>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -820,103 +901,6 @@ export const AdminPage: React.FC = () => {
               }}
             >
               <span>Total de usuarios registrados: {filteredUsers.length}</span>
-              <span>Acceso restringido a SUPER_ADMIN</span>
-            </div>
-          </div>
-
-          {/* ========================================================================= */}
-          {/* SECCIÓN RESUMEN DE FUNCIONES POR ROL (RBAC)                                */}
-          {/* ========================================================================= */}
-          <div style={{ marginTop: '12px', marginBottom: '24px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
-              <div>
-                <h3 style={{ fontSize: '1.2rem', fontWeight: '800', color: '#fff', letterSpacing: '-0.01em' }}>
-                  Matriz de Funciones y Responsabilidades por Rol Institucional (RBAC)
-                </h3>
-                <p style={{ fontSize: '0.83rem', color: 'var(--text-muted)', marginTop: '2px' }}>
-                  Catálogo de atribuciones, alcances operativos y restricciones por perfil de usuario
-                </p>
-              </div>
-            </div>
-
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
-                gap: '16px',
-              }}
-            >
-              {ROLE_DEFINITIONS.map((r) => (
-                <div
-                  key={r.role}
-                  className="glass-panel"
-                  style={{
-                    padding: '20px',
-                    borderTop: `3px solid ${r.color}`,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    justifyContent: 'space-between',
-                  }}
-                >
-                  <div>
-                    {/* Header de la Tarjeta del Rol */}
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '10px' }}>
-                      <span
-                        style={{
-                          background: r.bg,
-                          border: `1px solid ${r.border}`,
-                          color: r.color,
-                          padding: '4px 10px',
-                          borderRadius: 'var(--radius-sm)',
-                          fontSize: '0.75rem',
-                          fontWeight: 700,
-                          letterSpacing: '0.04em',
-                        }}
-                      >
-                        {r.role}
-                      </span>
-                      <span style={{ fontSize: '0.72rem', color: 'var(--text-faint)' }}>{r.level}</span>
-                    </div>
-
-                    <h4 style={{ fontSize: '1rem', fontWeight: '700', color: '#fff', marginBottom: '6px' }}>
-                      {r.name}
-                    </h4>
-
-                    <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginBottom: '14px', lineHeight: 1.4 }}>
-                      {r.summary}
-                    </p>
-
-                    {/* Lista de Atribuciones Clave */}
-                    <div style={{ marginBottom: '14px' }}>
-                      <div style={{ fontSize: '0.74rem', fontWeight: '700', color: r.color, textTransform: 'uppercase', marginBottom: '6px' }}>
-                        Funciones & Atribuciones:
-                      </div>
-                      <ul style={{ margin: 0, paddingLeft: '16px', fontSize: '0.78rem', color: '#cbd5e1', lineHeight: 1.5 }}>
-                        {r.functions.map((fn, idx) => (
-                          <li key={idx} style={{ marginBottom: '4px' }}>
-                            {fn}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  </div>
-
-                  {/* Alcance / Restricción */}
-                  <div
-                    style={{
-                      background: 'rgba(15, 23, 42, 0.4)',
-                      border: '1px solid var(--border-subtle)',
-                      borderRadius: 'var(--radius-sm)',
-                      padding: '8px 12px',
-                      fontSize: '0.74rem',
-                      color: 'var(--text-faint)',
-                    }}
-                  >
-                    <strong style={{ color: '#fff' }}>Alcance: </strong>
-                    {r.scope || r.restrictions}
-                  </div>
-                </div>
-              ))}
             </div>
           </div>
         </div>
@@ -929,23 +913,22 @@ export const AdminPage: React.FC = () => {
         <div>
           <div className="glass-panel" style={{ padding: '24px', marginBottom: '24px' }}>
             <h3 style={{ fontSize: '1.2rem', fontWeight: '700', color: '#fff', marginBottom: '8px' }}>
-              Arquitectura Constitucional RBAC (Principio XVIII)
+              ¿Qué rol asignar?
             </h3>
             <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', lineHeight: 1.6, margin: 0 }}>
-              El modelo de control de acceso basado en roles de GAMEA Social Monitor aplica el principio de mínimo privilegio.
-              Cada usuario institucional cuenta con atribuciones estrictamente delimitadas para proteger la confidencialidad
-              de los datos personales (Principio XX) y asegurar la inmutabilidad de la fiscalización pública (Principio X).
+              Cada usuario tiene un solo rol, que define lo que puede hacer. El espacio de trabajo (global, dirección, unidad o
+              personal) se elige aparte y define qué información ve. Ante la duda, asigne Operador de Monitoreo.
             </p>
           </div>
 
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(270px, 1fr))',
               gap: '18px',
             }}
           >
-            {ROLE_DEFINITIONS.map((r) => (
+            {ASSIGNABLE_ROLES.map((r) => (
               <div
                 key={r.role}
                 className="glass-panel"
@@ -954,34 +937,18 @@ export const AdminPage: React.FC = () => {
                   borderTop: `4px solid ${r.color}`,
                 }}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-                  <span
-                    style={{
-                      background: r.bg,
-                      border: `1px solid ${r.border}`,
-                      color: r.color,
-                      padding: '5px 12px',
-                      borderRadius: 'var(--radius-sm)',
-                      fontSize: '0.8rem',
-                      fontWeight: 800,
-                    }}
-                  >
-                    {r.role}
-                  </span>
-                  <span style={{ fontSize: '0.74rem', color: 'var(--text-faint)' }}>{r.level}</span>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '12px', marginBottom: '8px' }}>
+                  <h4 style={{ fontSize: '1.05rem', fontWeight: 700, color: '#fff', margin: 0 }}>{r.name}</h4>
+                  <span style={{ fontSize: '0.76rem', color: r.color, whiteSpace: 'nowrap' }}>{r.level}</span>
                 </div>
-
-                <h4 style={{ fontSize: '1.05rem', fontWeight: 700, color: '#fff', marginBottom: '8px' }}>
-                  {r.name}
-                </h4>
 
                 <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', lineHeight: 1.5, marginBottom: '16px' }}>
                   {r.summary}
                 </p>
 
                 <div style={{ marginBottom: '16px' }}>
-                  <div style={{ fontSize: '0.75rem', fontWeight: 700, color: r.color, textTransform: 'uppercase', marginBottom: '8px' }}>
-                    Responsabilidades Operativas:
+                  <div style={{ fontSize: '0.75rem', fontWeight: 700, color: r.color, marginBottom: '8px' }}>
+                    Qué hace:
                   </div>
                   <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '0.8rem', color: '#e2e8f0', lineHeight: 1.6 }}>
                     {r.functions.map((fn, idx) => (
@@ -1002,7 +969,7 @@ export const AdminPage: React.FC = () => {
                     color: 'var(--text-faint)',
                   }}
                 >
-                  <strong style={{ color: '#fff' }}>Restricción Institucional: </strong>
+                  <strong style={{ color: '#fff' }}>Límites: </strong>
                   {r.restrictions}
                 </div>
               </div>
@@ -1011,50 +978,42 @@ export const AdminPage: React.FC = () => {
 
           <div className="glass-panel" style={{ padding: '22px', marginTop: '24px', overflowX: 'auto' }}>
             <h4 style={{ fontSize: '1rem', fontWeight: 700, color: '#fff', marginBottom: '12px' }}>
-              Comparativa Rápida de Capacidades (4 Roles Únicos)
+              Comparación de roles
             </h4>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem', minWidth: '640px' }}>
               <thead>
                 <tr style={{ borderBottom: '1px solid var(--border-subtle)', color: 'var(--text-muted)', textAlign: 'left' }}>
-                  <th style={{ padding: '10px 12px' }}>Capacidad / Módulo</th>
+                  <th style={{ padding: '10px 12px' }}>Tarea</th>
                   <th style={{ padding: '10px 12px', textAlign: 'center', color: '#38bdf8' }}>Administrador</th>
                   <th style={{ padding: '10px 12px', textAlign: 'center', color: '#c084fc' }}>Director</th>
-                  <th style={{ padding: '10px 12px', textAlign: 'center', color: '#fbbf24' }}>Comunicación</th>
-                  <th style={{ padding: '10px 12px', textAlign: 'center', color: '#60a5fa' }}>Analista</th>
+                  <th style={{ padding: '10px 12px', textAlign: 'center', color: '#60a5fa' }}>Operador</th>
                 </tr>
               </thead>
               <tbody>
-                {[
-                  ['Tablero Ejecutivo MAE y Operativo', '✓', '✓', '✓', '✓'],
-                  ['Generar y descargar reportes', '✓', '✓', '✓', '✓'],
-                  ['Consultar funcionarios y publicaciones', '✓', '✓', '✓', '✓'],
-                  ['Crear y gestionar campañas', '✓', '—', '✓', '—'],
-                  ['Gestionar publicaciones y monitoreo', '✓', '—', '✓', '✓'],
-                  ['Ejecutar verificaciones manuales', '✓', '—', '—', '✓'],
-                  ['Gestionar usuarios autorizados (CRUD)', '✓', '✓', '✓', '—'],
-                  ['Consultar y exportar auditoría inmutable', '✓', '✓', '—', '—'],
-                  ['Gestionar nómina (editar/importar)', '✓', '—', '—', '—'],
-                  ['Conectores API y políticas de seguridad', '✓', '—', '—', '—'],
-                ].map(([cap, sa, dir, com, ana]) => (
+                {ROLE_CAPABILITIES.map(([cap, ...marks]) => (
                   <tr key={cap} style={{ borderBottom: '1px solid rgba(148,163,184,0.12)' }}>
                     <td style={{ padding: '9px 12px', color: '#e2e8f0' }}>{cap}</td>
-                    {[sa, dir, com, ana].map((mark, idx) => (
+                    {marks.map((allowed, idx) => (
                       <td
                         key={idx}
                         style={{
                           padding: '9px 12px',
                           textAlign: 'center',
                           fontWeight: 700,
-                          color: mark === '✓' ? '#34d399' : '#64748b',
+                          color: allowed ? '#34d399' : '#64748b',
                         }}
                       >
-                        {mark}
+                        {allowed ? 'Sí' : 'No'}
                       </td>
                     ))}
                   </tr>
                 ))}
               </tbody>
             </table>
+            <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', lineHeight: 1.5, margin: '14px 0 0' }}>
+              Responsable de Comunicación es un rol anterior: quienes ya lo tienen conservan su acceso (Operador más gestión de
+              usuarios), pero no se asigna a usuarios nuevos.
+            </p>
           </div>
         </div>
       )}
@@ -1477,7 +1436,7 @@ export const AdminPage: React.FC = () => {
             </div>
 
             <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '20px' }}>
-              Actualice los datos personales, modifique los <strong>roles del sistema</strong> asignados o ajuste el estado de la cuenta.
+              Actualice los datos personales, cambie el <strong>rol</strong> o ajuste el estado de la cuenta.
             </p>
 
             <form onSubmit={handleEditSubmit}>
@@ -1507,60 +1466,7 @@ export const AdminPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Selector de Roles Constitucionales Interactivo */}
-              <div className="form-group" style={{ marginBottom: '18px' }}>
-                <label className="form-label" style={{ display: 'flex', justifyContent: 'space-between' }}>
-                  <span>Roles Constitucionales Asignados (RBAC) *</span>
-                  <span style={{ fontSize: '0.75rem', color: 'var(--text-faint)' }}>Seleccione uno o más roles</span>
-                </label>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '8px', maxHeight: '200px', overflowY: 'auto', padding: '4px' }}>
-                  {ROLE_DEFINITIONS.map((r) => {
-                    const isSelected = editRoles.includes(r.role);
-                    return (
-                      <div
-                        key={r.role}
-                        onClick={() => toggleRoleSelection(r.role, editRoles, setEditRoles)}
-                        style={{
-                          padding: '10px 12px',
-                          borderRadius: 'var(--radius-sm)',
-                          border: `1px solid ${isSelected ? r.color : 'var(--border-subtle)'}`,
-                          background: isSelected ? r.bg : 'rgba(15, 23, 42, 0.4)',
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'flex-start',
-                          gap: '10px',
-                          transition: 'all 0.15s ease',
-                        }}
-                      >
-                        <div
-                          style={{
-                            width: '18px',
-                            height: '18px',
-                            borderRadius: '4px',
-                            border: `1px solid ${isSelected ? r.color : 'var(--border-subtle)'}`,
-                            background: isSelected ? r.color : 'transparent',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            marginTop: '2px',
-                            flexShrink: 0,
-                          }}
-                        >
-                          {isSelected && <Check size={13} color="#000" strokeWidth={3} />}
-                        </div>
-                        <div>
-                          <div style={{ fontSize: '0.82rem', fontWeight: '700', color: isSelected ? '#fff' : 'var(--text-muted)' }}>
-                            {r.name}
-                          </div>
-                          <div style={{ fontSize: '0.72rem', color: 'var(--text-faint)', marginTop: '2px' }}>
-                            {r.level.split('—')[1] || r.level}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
+              <RoleSelector name="edit-role" value={editRoles} options={editRoleOptions} onChange={setEditRoles} />
 
               {/* Espacio de Trabajo / Partición Multi-Tenant */}
               <div
@@ -1768,11 +1674,11 @@ export const AdminPage: React.FC = () => {
                 </div>
 
                 <div className="form-group">
-                  <label className="form-label">Nueva Contraseña (Opcional)</label>
+                  <label className="form-label">Nueva Contraseña (Opcional, mínimo 12 caracteres)</label>
                   <input
                     type="password"
                     className="form-input"
-                    minLength={6}
+                    minLength={12}
                     placeholder="Dejar en blanco para no cambiar"
                     value={editPassword}
                     onChange={(e) => setEditPassword(e.target.value)}
@@ -1886,6 +1792,8 @@ export const AdminPage: React.FC = () => {
                   onChange={(e) => setNewPassword(e.target.value)}
                 />
               </div>
+
+              <RoleSelector name="new-role" value={selectedRoles} options={createRoleOptions} onChange={setSelectedRoles} />
 
               {/* Espacio de Trabajo / Partición Multi-Tenant */}
               <div
@@ -2075,51 +1983,6 @@ export const AdminPage: React.FC = () => {
                       Direcciones y Unidades del Gobierno Autónomo Municipal de El Alto.
                     </>
                   )}
-                </div>
-              </div>
-
-              {/* Selector de Roles */}
-              <div className="form-group" style={{ marginBottom: '20px' }}>
-                <label className="form-label">Roles Constitucionales Asignados *</label>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '8px', maxHeight: '180px', overflowY: 'auto' }}>
-                  {ROLE_DEFINITIONS.map((r) => {
-                    const isSelected = selectedRoles.includes(r.role);
-                    return (
-                      <div
-                        key={r.role}
-                        onClick={() => toggleRoleSelection(r.role, selectedRoles, setSelectedRoles)}
-                        style={{
-                          padding: '10px 12px',
-                          borderRadius: 'var(--radius-sm)',
-                          border: `1px solid ${isSelected ? r.color : 'var(--border-subtle)'}`,
-                          background: isSelected ? r.bg : 'rgba(15, 23, 42, 0.4)',
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '10px',
-                        }}
-                      >
-                        <div
-                          style={{
-                            width: '16px',
-                            height: '16px',
-                            borderRadius: '4px',
-                            border: `1px solid ${isSelected ? r.color : 'var(--border-subtle)'}`,
-                            background: isSelected ? r.color : 'transparent',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            flexShrink: 0,
-                          }}
-                        >
-                          {isSelected && <Check size={12} color="#000" strokeWidth={3} />}
-                        </div>
-                        <div style={{ fontSize: '0.8rem', fontWeight: 600, color: isSelected ? '#fff' : 'var(--text-muted)' }}>
-                          {r.name}
-                        </div>
-                      </div>
-                    );
-                  })}
                 </div>
               </div>
 
