@@ -61,6 +61,15 @@ interface EmployeesPageProps {
   onNavigate?: (page: ActivePage) => void;
 }
 
+/** Las acciones quedan fijas a la derecha: siguen a la vista aunque la tabla no quepa en la pantalla. */
+const stickyActionsCell: React.CSSProperties = {
+  position: 'sticky',
+  right: 0,
+  zIndex: 1,
+  padding: '12px 10px',
+  background: 'var(--bg-secondary)',
+};
+
 export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
   const { user, hasRole } = useAuth();
 
@@ -1256,8 +1265,8 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
           </div>
         )}
 
-        <div style={{ overflowX: 'visible' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', tableLayout: 'auto' }}>
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', minWidth: '860px' }}>
             <thead>
               <tr
                 style={{
@@ -1298,18 +1307,18 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
                 >
                   N°
                 </th>
-                <th style={{ padding: '12px 16px', fontWeight: 600 }}>FUNCIONARIO</th>
-                <th style={{ padding: '12px 16px', fontWeight: 600 }}>UNIDAD</th>
-                <th style={{ padding: '12px 16px', fontWeight: 600 }}>DIRECCIÓN & CARGO</th>
-                <th colSpan={2} style={{ padding: '12px 16px', fontWeight: 600 }}>REDES SOCIALES</th>
-                <th style={{ padding: '12px 16px', fontWeight: 600, textAlign: 'center' }}>ESTADO</th>
-                <th style={{ padding: '12px 16px', textAlign: 'right', fontWeight: 600 }}>ACCIONES CRUD</th>
+                <th style={{ padding: '12px 10px', fontWeight: 600 }}>FUNCIONARIO</th>
+                <th style={{ padding: '12px 10px', fontWeight: 600 }}>UNIDAD</th>
+                <th style={{ padding: '12px 10px', fontWeight: 600 }}>DIRECCIÓN & CARGO</th>
+                <th style={{ padding: '12px 10px', fontWeight: 600 }}>REDES SOCIALES</th>
+                <th style={{ padding: '12px 10px', fontWeight: 600, textAlign: 'center' }}>ESTADO</th>
+                <th style={{ ...stickyActionsCell, textAlign: 'right', fontWeight: 600 }}>ACCIONES</th>
               </tr>
             </thead>
             <tbody style={{ fontSize: '0.84rem' }}>
               {filteredEmployees.length === 0 ? (
                 <tr>
-                  <td colSpan={9} style={{ padding: '56px 24px', textAlign: 'center', color: 'var(--text-muted)' }}>
+                  <td colSpan={8} style={{ padding: '56px 24px', textAlign: 'center', color: 'var(--text-muted)' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '12px', maxWidth: '520px', margin: '0 auto' }}>
                       <div
                         style={{
@@ -1456,7 +1465,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
                       </td>
 
                       {/* FUNCIONARIO (Nombres, Apellidos, CI y Correo) */}
-                      <td style={{ padding: '12px 16px' }}>
+                      <td style={{ padding: '12px 10px' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                         <div
                           style={{
@@ -1480,7 +1489,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
                           {(emp.first_name || 'F')[0]}
                           {(emp.last_name || 'M')[0]}
                         </div>
-                        <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        <div style={{ minWidth: 0 }}>
                           <div style={{ fontWeight: '600', color: emp.is_active ? '#fff' : 'var(--text-muted)' }}>
                             {emp.first_name} {emp.last_name}
                           </div>
@@ -1489,12 +1498,10 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
                               fontSize: '0.72rem',
                               color: 'var(--text-faint)',
                               display: 'flex',
-                              gap: '8px',
+                              flexWrap: 'wrap',
+                              gap: '2px 8px',
                               alignItems: 'center',
                               marginTop: '2px',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              whiteSpace: 'nowrap',
                             }}
                           >
                             {emp.id_document && (
@@ -1502,14 +1509,14 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
                                 <Lock size={10} /> {emp.id_document}
                               </span>
                             )}
-                            {emp.email && <span title={emp.email}>• {emp.email}</span>}
+                            {emp.email && <span title={emp.email} style={{ overflowWrap: 'anywhere' }}>{emp.email}</span>}
                           </div>
                         </div>
                       </div>
                     </td>
 
                     {/* UNIDAD */}
-                    <td style={{ padding: '12px 16px', color: '#e2e8f0', fontWeight: '500' }}>
+                    <td style={{ padding: '12px 10px', color: '#e2e8f0', fontWeight: '500' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                         <span
                           style={{
@@ -1528,7 +1535,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
                     </td>
 
                     {/* DIRECCIÓN & CARGO */}
-                    <td style={{ padding: '12px 16px' }}>
+                    <td style={{ padding: '12px 10px' }}>
                       <div>
                         <span
                           style={{
@@ -1545,24 +1552,22 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
                         >
                           {getEmployeeDirection(emp)}
                         </span>
-                        <div style={{ fontSize: '0.72rem', color: 'var(--text-faint)', marginTop: '3px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        <div style={{ fontSize: '0.72rem', color: 'var(--text-faint)', marginTop: '3px' }}>
                           {emp.position_title || 'Funcionario Municipal'}
                         </div>
                       </div>
                     </td>
 
-                    {/* CUENTA FACEBOOK */}
-                    <td style={{ padding: '12px 16px' }}>
-                      <SocialAccountLinks platform="FACEBOOK" accounts={accountsOf(emp, 'FACEBOOK')} emptyText="Sin Facebook" />
-                    </td>
-
-                    {/* CUENTA TIKTOK */}
-                    <td style={{ padding: '12px 16px' }}>
-                      <SocialAccountLinks platform="TIKTOK" accounts={accountsOf(emp, 'TIKTOK')} emptyText="Sin TikTok" />
+                    {/* REDES SOCIALES */}
+                    <td style={{ padding: '12px 10px' }}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                        <SocialAccountLinks platform="FACEBOOK" accounts={accountsOf(emp, 'FACEBOOK')} emptyText="Sin Facebook" />
+                        <SocialAccountLinks platform="TIKTOK" accounts={accountsOf(emp, 'TIKTOK')} emptyText="Sin TikTok" />
+                      </div>
                     </td>
 
                     {/* ESTADO CON TOGGLE RÁPIDO */}
-                    <td style={{ padding: '12px 16px', textAlign: 'center' }}>
+                    <td style={{ padding: '12px 10px', textAlign: 'center' }}>
                       <button
                         onClick={() => handleToggleStatus(emp)}
                         title={emp.is_active ? 'Clic para inactivar funcionario' : 'Clic para activar funcionario'}
@@ -1586,8 +1591,8 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
                     </td>
 
                     {/* ACCIONES CRUD COMPLETAS */}
-                    <td style={{ padding: '12px 16px', textAlign: 'right' }}>
-                      <div style={{ display: 'inline-flex', gap: '6px', alignItems: 'center' }}>
+                    <td style={{ ...stickyActionsCell, textAlign: 'right' }}>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: '6px', width: '150px', marginLeft: 'auto' }}>
                         {/* Botón: Auditar en Posts */}
                         {onNavigate && (
                           <button
