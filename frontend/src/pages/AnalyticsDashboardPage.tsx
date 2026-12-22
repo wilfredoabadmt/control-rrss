@@ -356,7 +356,6 @@ export const AnalyticsDashboardPage: React.FC = () => {
 
   // Click en una barra de dirección en el gráfico
   const handleBarDirectionClick = (dirName: string | null) => {
-    clearAnalyticsCache();
     if (!dirName) {
       setSelectedDirection('ALL');
       return;

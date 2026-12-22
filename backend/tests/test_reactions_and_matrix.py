@@ -218,6 +218,63 @@ async def test_matrix_merges_canonical_duplicate_publications(async_db: AsyncSes
 
 
 # -----------------------------------------------------------------------------
+# 3b. Filtro de red social y datos recién escritos
+# -----------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_matrix_platform_filter_and_fresh_data(async_db: AsyncSession):
+    """El filtro de red excluye las demás redes y cada filtro nuevo ve las últimas interacciones."""
+    fb = await _facebook_platform(async_db)
+    tt = (await async_db.execute(select(SocialPlatform).where(SocialPlatform.name == "TIKTOK"))).scalar_one_or_none()
+    if tt is None:
+        tt = SocialPlatform(name="TIKTOK", display_name="TikTok")
+        async_db.add(tt)
+        await async_db.flush()
+    emp = await _add_employee(async_db, "EMP-301", "Lucia", "Quispe Rojas")
+    now = datetime.now(UTC)
+
+    async def add_like(plat: SocialPlatform, ext: str) -> None:
+        pub = Publication(
+            platform_id=plat.id,
+            external_post_id=ext,
+            content_text=ext,
+            published_at=now - timedelta(days=1),
+            is_monitored=True,
+        )
+        async_db.add(pub)
+        await async_db.flush()
+        interaction = Interaction(
+            publication_id=pub.id,
+            platform_id=plat.id,
+            interaction_type="LIKE",
+            external_interaction_id=f"like_{ext}",
+            external_author_id=emp.employee_id,
+        )
+        async_db.add(interaction)
+        await async_db.flush()
+        async_db.add(
+            Verification(
+                interaction_id=interaction.id,
+                employee_id=emp.employee_id,
+                verification_status=VerificationStatus.CONFIRMED.value,
+                explanation="Verificación de prueba",
+            )
+        )
+        await async_db.commit()
+
+    await add_like(fb, "7001")
+    await add_like(tt, "7002")
+    only_tiktok = await MonitoringHubService.get_activity_matrix(async_db, platform_name="TIKTOK", days=7)
+    assert {p.platform for r in only_tiktok.rows for p in r.posts} == {"TIKTOK"}
+    assert only_tiktok.summary.total_reactions == 1
+
+    # Sin invalidar cachés: un filtro distinto debe incluir la interacción recién registrada
+    await add_like(fb, "7003")
+    everything = await MonitoringHubService.get_activity_matrix(async_db, days=30)
+    assert everything.summary.total_reactions == 3
+
+
+# -----------------------------------------------------------------------------
 # 4. Alta de publicaciones sin duplicar equivalentes de Meta
 # -----------------------------------------------------------------------------
 

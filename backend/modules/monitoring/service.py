@@ -9,6 +9,7 @@ Cumplimiento Constitucional SDD:
 - Principio XX: Cifrado PII
 """
 
+import asyncio
 import contextlib
 import csv
 import hashlib
@@ -18,7 +19,10 @@ import logging
 import os
 import re
 import time
+import unicodedata
 import uuid
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -116,6 +120,207 @@ def _clear_local_activity_matrix_cache() -> None:
 
 
 register_cache_clearer(_clear_local_activity_matrix_cache)
+
+# Cálculos en curso: las peticiones simultáneas con la misma clave esperan un único resultado
+_inflight: dict[str, list[Any]] = {}
+
+
+@contextlib.asynccontextmanager
+async def _single_flight(key: str) -> AsyncIterator[None]:
+    entry = _inflight.setdefault(key, [asyncio.Lock(), 0])
+    entry[1] += 1
+    try:
+        async with entry[0]:
+            yield
+    finally:
+        entry[1] -= 1
+        if entry[1] == 0:
+            _inflight.pop(key, None)
+
+
+def _clean_n(text: str | None) -> str:
+    if not text:
+        return ""
+    norm = unicodedata.normalize("NFKD", text).encode("ASCII", "ignore").decode("utf-8")
+    return re.sub(r"[^a-z0-9]", "", norm.lower().strip())
+
+
+def _as_utc(dt: datetime | None) -> datetime | None:
+    return dt.replace(tzinfo=UTC) if dt is not None and dt.tzinfo is None else dt
+
+
+@dataclass(slots=True)
+class _MatrixInteraction:
+    """Interacción reducida a lo que necesita la matriz, con sus claves de cruce ya calculadas."""
+
+    id: uuid.UUID
+    publication_id: uuid.UUID
+    platform_id: uuid.UUID
+    interaction_type: str
+    external_author_id: str | None
+    external_author_name: str | None
+    content_text: str | None
+    reaction_type: str | None
+    external_created_at: datetime | None
+    captured_at: datetime | None
+    capture_method: str | None
+    raw_payload_ref: str | None
+    verifications: list[tuple[str | None, str]] = field(default_factory=list)
+    author_keys: tuple[str, ...] = ()
+    name_keys: tuple[str, ...] = ()
+
+    def index_author(self, handles: dict[str, str]) -> None:
+        if self.external_author_id:
+            raw = self.external_author_id.strip().lower()
+            if raw not in handles:
+                handles[raw] = extract_social_handle(raw).lower()
+            self.author_keys = tuple(k for k in dict.fromkeys((raw, raw.lstrip("@"), handles[raw])) if k)
+        norm_author = _clean_n(self.external_author_name)
+        if norm_author:
+            keys = [norm_author]
+            toks = [w for w in self.external_author_name.lower().split() if len(w) >= 3]
+            if len(toks) >= 2:
+                keys += [_clean_n(f"{toks[0]} {toks[-1]}"), _clean_n(f"{toks[0]} {toks[1]}")]
+            self.name_keys = tuple(dict.fromkeys(keys))
+
+    def in_window(self, date_from: datetime | None) -> bool:
+        return date_from is None or any(
+            dt is not None and dt >= date_from for dt in (self.external_created_at, self.captured_at)
+        )
+
+
+# Copia en memoria de las interacciones, compartida por todos los filtros. Se reutiliza solo
+# mientras la huella de las tablas (filas y última modificación) no cambie en la base de datos.
+_interactions_snapshot: tuple[tuple, dict[uuid.UUID, list[_MatrixInteraction]]] | None = None
+
+# Autores que ya se cotejaron sin éxito, válidos para una misma versión del padrón y sus cuentas
+_unmatched_authors: tuple[int, set[tuple]] = (0, set())
+
+
+def _clear_interactions_snapshot() -> None:
+    global _interactions_snapshot
+    _interactions_snapshot = None
+
+
+register_cache_clearer(_clear_interactions_snapshot)
+
+
+async def _get_interactions_by_publication(db: AsyncSession) -> dict[uuid.UUID, list[_MatrixInteraction]]:
+    global _interactions_snapshot
+    async with _single_flight("interactions_snapshot"):
+        fingerprint = tuple(
+            (
+                await db.execute(
+                    select(
+                        select(func.count(Interaction.id)).scalar_subquery(),
+                        select(func.max(Interaction.updated_at)).scalar_subquery(),
+                        select(func.count(Verification.id)).scalar_subquery(),
+                        select(func.max(Verification.updated_at)).scalar_subquery(),
+                    )
+                )
+            ).one()
+        )
+        if _interactions_snapshot and _interactions_snapshot[0] == fingerprint:
+            return _interactions_snapshot[1]
+
+        verifications: dict[uuid.UUID, list[tuple[str | None, str]]] = {}
+        for interaction_id, employee_id, ver_status in await db.execute(
+            select(Verification.interaction_id, Verification.employee_id, Verification.verification_status)
+            .order_by(Verification.created_at, Verification.id)
+        ):
+            verifications.setdefault(interaction_id, []).append((employee_id, ver_status))
+
+        by_publication: dict[uuid.UUID, list[_MatrixInteraction]] = {}
+        handles: dict[str, str] = {}
+        for row in await db.execute(
+            select(
+                Interaction.id,
+                Interaction.publication_id,
+                Interaction.platform_id,
+                Interaction.interaction_type,
+                Interaction.external_author_id,
+                Interaction.external_author_name,
+                Interaction.content_text,
+                Interaction.reaction_type,
+                Interaction.external_created_at,
+                Interaction.captured_at,
+                Interaction.capture_method,
+                Interaction.raw_payload_ref,
+            ).order_by(Interaction.created_at, Interaction.id)
+        ):
+            item = _MatrixInteraction(*row, verifications=verifications.get(row[0], []))
+            item.external_created_at = _as_utc(item.external_created_at)
+            item.captured_at = _as_utc(item.captured_at)
+            item.index_author(handles)
+            by_publication.setdefault(item.publication_id, []).append(item)
+
+        _interactions_snapshot = (fingerprint, by_publication)
+        return by_publication
+
+
+async def _auto_verify_interactions(db: AsyncSession, unverified: list[_MatrixInteraction]) -> None:
+    """Cruza con el padrón las interacciones sin verificar, sin repetir los autores ya descartados."""
+    global _unmatched_authors
+    context = await InteractionMatcher.build_match_context(db)
+    roster = hash(
+        (
+            tuple(sorted((e.employee_id, e.first_name or "", e.last_name or "") for e in context.active_employees)),
+            tuple(
+                sorted(
+                    (str(a.platform_id), *(str(v or "") for v in (
+                        a.employee_id, a.external_user_id, a.current_username, a.profile_url,
+                        a.employee.status if a.employee else "",
+                    )))
+                    for accounts in context.accounts_by_platform.values()
+                    for a in accounts
+                )
+            ),
+        )
+    )
+    if _unmatched_authors[0] != roster:
+        _unmatched_authors = (roster, set())
+    discarded = _unmatched_authors[1]
+
+    matched: dict[uuid.UUID, tuple[_MatrixInteraction, Employee]] = {}
+    for it in unverified:
+        author = (it.platform_id, it.external_author_id, it.external_author_name)
+        if author in discarded:
+            continue
+        result = await InteractionMatcher.match_interaction(db, it, context=context)
+        if result.status == MatchStatus.MATCHED and result.employee:
+            matched[it.id] = (it, result.employee)
+        else:
+            discarded.add(author)
+    if not matched:
+        return
+
+    # El cruce pudo enlazar cuentas nuevas y sus verificaciones aún pueden revertirse
+    _clear_interactions_snapshot()
+    ids = list(matched)
+    for start in range(0, len(ids), 5000):
+        stmt = (
+            select(Interaction)
+            .where(Interaction.id.in_(ids[start : start + 5000]))
+            .options(selectinload(Interaction.verifications))
+        )
+        for interaction in (await db.execute(stmt)).scalars().all():
+            it, emp = matched[interaction.id]
+            interaction.data_origin_type = DataOriginType.EMPLOYEE_INTERACTION_OFFICIAL.value
+            ver = Verification(
+                interaction_id=interaction.id,
+                employee_id=emp.employee_id,
+                verification_status=VerificationStatus.CONFIRMED.value,
+                verification_method="AUTOMATIC_CROSS_REFERENCE",
+                verified_by_user_id="MATRIX_AUTO_MATCHER",
+                explanation=f"Interacción {interaction.interaction_type} cruzada con éxito con {emp.first_name} {emp.last_name} ({emp.employee_id}).",
+            )
+            interaction.verifications.append(ver)
+            db.add(ver)
+            it.verifications.append((ver.employee_id, ver.verification_status))
+    try:
+        await db.flush()
+    except Exception:
+        pass
 
 
 def clear_activity_matrix_cache():
@@ -1878,6 +2083,37 @@ class MonitoringHubService:
             else:
                 _activity_matrix_cache.pop(cache_key, None)
 
+        async with _single_flight(f"matrix|{cache_key}"):
+            # Otra petición simultánea pudo haberla calculado durante la espera
+            cached = _activity_matrix_cache.get(cache_key)
+            if cached and time.time() - cached[0] < _ACTIVITY_MATRIX_CACHE_TTL_SECONDS:
+                return cached[1]
+            result_matrix = await MonitoringHubService._compute_activity_matrix(
+                db, publication_id, platform_name, department, search,
+                participation_status, current_user, max_posts, date_from, date_to,
+            )
+            now_ts = time.time()
+            for old_key in [
+                k for k, (ts, _) in _activity_matrix_cache.items()
+                if now_ts - ts >= _ACTIVITY_MATRIX_CACHE_TTL_SECONDS
+            ]:
+                _activity_matrix_cache.pop(old_key, None)
+            _activity_matrix_cache[cache_key] = (now_ts, result_matrix)
+            return result_matrix
+
+    @staticmethod
+    async def _compute_activity_matrix(
+        db: AsyncSession,
+        publication_id: uuid.UUID | None,
+        platform_name: str | None,
+        department: str | None,
+        search: str | None,
+        participation_status: str | None,
+        current_user: User | None,
+        max_posts: int,
+        date_from: datetime | None,
+        date_to: datetime | None,
+    ) -> ActivityMatrixResponse:
         # 1. Obtener audiencia monitoreada
         audience = await MonitoringHubService.get_audience(db, current_user=current_user)
 
@@ -1907,6 +2143,8 @@ class MonitoringHubService:
         stmt_pubs = stmt_pubs.order_by(Publication.published_at.desc()).limit(max_posts)
         publications = list((await db.execute(stmt_pubs)).scalars().all())
 
+        interactions_by_pub = await _get_interactions_by_publication(db)
+
         def _pub_sort_key(p: Publication) -> str:
             dt = p.published_at
             if dt is None:
@@ -1918,27 +2156,21 @@ class MonitoringHubService:
         # 2b. Toda publicación con actividad verificada o interacciones queda en la matriz
         #     dentro de la ventana temporal si está configurada.
         if not publication_id:
-            stmt_active_pubs = (
-                select(Interaction.publication_id)
-                .where(Interaction.publication_id.isnot(None))
-            )
-            if date_from:
-                stmt_active_pubs = stmt_active_pubs.where(
-                    or_(
-                        Interaction.external_created_at >= date_from,
-                        Interaction.captured_at >= date_from,
-                    )
-                )
-            stmt_active_pubs = stmt_active_pubs.distinct()
-            active_pub_ids = [row[0] for row in (await db.execute(stmt_active_pubs)).all()]
+            active_pub_ids = [
+                pid for pid, items in interactions_by_pub.items() if any(it.in_window(date_from) for it in items)
+            ]
             known_ids = {p.id for p in publications}
-            extra_ids = [pid for pid in active_pub_ids if pid is not None and pid not in known_ids]
+            extra_ids = [pid for pid in active_pub_ids if pid not in known_ids]
             if extra_ids:
                 stmt_extra = (
                     select(Publication)
                     .where(Publication.id.in_(extra_ids))
                     .options(selectinload(Publication.platform))
                 )
+                if platform_name and platform_name != "ALL":
+                    stmt_extra = stmt_extra.join(Publication.platform).where(
+                        SocialPlatform.name == platform_name.upper().strip()
+                    )
                 if date_from:
                     stmt_extra = stmt_extra.where(Publication.published_at >= date_from)
                 if date_to:
@@ -1975,98 +2207,70 @@ class MonitoringHubService:
         # Obtener todas las IDs posibles: las publicaciones conservadas y los duplicados fusionados
         all_query_pub_ids = list({p.id for p in publications} | set(canonical_id_map.keys()))
 
-        # 3. Obtener interacciones de estas publicaciones
-        stmt_ints = (
-            select(Interaction)
-            .where(Interaction.publication_id.in_(all_query_pub_ids))
-            .options(
-                selectinload(Interaction.platform),
-                selectinload(Interaction.verifications),
-            )
-        )
-        if date_from:
-            stmt_ints = stmt_ints.where(
-                or_(
-                    Interaction.external_created_at >= date_from,
-                    Interaction.captured_at >= date_from,
-                )
-            )
-        interactions = list((await db.execute(stmt_ints)).scalars().all())
+        # 3. Interacciones de estas publicaciones dentro de la ventana
+        interactions = [
+            it
+            for pid in all_query_pub_ids
+            for it in interactions_by_pub.get(pid, ())
+            if it.in_window(date_from)
+        ]
 
         # Auto-verificación y cruce canónico de interacciones sin verificar solo si existen pendientes
         unverified_ints = [it for it in interactions if not it.verifications]
         if unverified_ints:
-            match_ctx = await InteractionMatcher.build_match_context(db)
-            matrix_new_vers = []
-            for it in unverified_ints:
-                match_res = await InteractionMatcher.match_interaction(db, it, context=match_ctx)
-                if match_res.status == MatchStatus.MATCHED and match_res.employee:
-                    it.data_origin_type = DataOriginType.EMPLOYEE_INTERACTION_OFFICIAL.value
-                    ver = Verification(
-                        interaction_id=it.id,
-                        employee_id=match_res.employee.employee_id,
-                        verification_status=VerificationStatus.CONFIRMED.value,
-                        verification_method="AUTOMATIC_CROSS_REFERENCE",
-                        verified_by_user_id="MATRIX_AUTO_MATCHER",
-                        explanation=f"Interacción {it.interaction_type} cruzada con éxito con {match_res.employee.first_name} {match_res.employee.last_name} ({match_res.employee.employee_id}).",
-                    )
-                    it.verifications.append(ver)
-                    matrix_new_vers.append(ver)
-            if matrix_new_vers:
-                db.add_all(matrix_new_vers)
-                try:
-                    await db.flush()
-                except Exception:
-                    pass
+            await _auto_verify_interactions(db, unverified_ints)
 
-        # Mapear interacciones por publicación y criterios múltiples de coincidencia
-        ints_by_pub_and_emp_id: dict[tuple[uuid.UUID, str], list[Interaction]] = {}
-        ints_by_pub_and_name: dict[tuple[uuid.UUID, str], list[Interaction]] = {}
-        ints_by_pub_and_author_id: dict[tuple[uuid.UUID, str], list[Interaction]] = {}
-        ints_by_pub: dict[uuid.UUID, list[Interaction]] = {}
-
-        import unicodedata
-
-        def _clean_n(t: str | None) -> str:
-            if not t:
-                return ""
-            norm = unicodedata.normalize("NFKD", t).encode("ASCII", "ignore").decode("utf-8")
-            return re.sub(r"[^a-z0-9]", "", norm.lower().strip())
+        # Índices por criterio de coincidencia: clave -> publicación -> interacciones
+        PubIndex = dict[str, dict[uuid.UUID, list[_MatrixInteraction]]]
+        by_emp_id: PubIndex = {}
+        by_author_id: PubIndex = {}
+        by_name: PubIndex = {}
 
         for it in interactions:
             pub_key = canonical_id_map.get(it.publication_id, it.publication_id)
-            ints_by_pub.setdefault(pub_key, []).append(it)
 
-            # 1. Por verification employee_id
-            for v in it.verifications:
-                if v.employee_id:
-                    k_emp = (pub_key, v.employee_id.strip().lower())
-                    ints_by_pub_and_emp_id.setdefault(k_emp, []).append(it)
+            # 1. Por funcionario de la verificación
+            has_verified_employee = False
+            for v_employee_id, _ in it.verifications:
+                if v_employee_id:
+                    has_verified_employee = True
+                    by_emp_id.setdefault(v_employee_id.strip().lower(), {}).setdefault(pub_key, []).append(it)
 
             # 2. Por external_author_id (CI, handle o ID de usuario)
-            if it.external_author_id:
-                raw_auth = it.external_author_id.strip().lower()
-                clean_auth = raw_auth.lstrip("@")
-                handle_auth = extract_social_handle(raw_auth).lower()
-                ints_by_pub_and_author_id.setdefault((pub_key, raw_auth), []).append(it)
-                ints_by_pub_and_author_id.setdefault((pub_key, clean_auth), []).append(it)
-                if handle_auth and handle_auth != clean_auth:
-                    ints_by_pub_and_author_id.setdefault((pub_key, handle_auth), []).append(it)
+            for key in it.author_keys:
+                by_author_id.setdefault(key, {}).setdefault(pub_key, []).append(it)
 
             # 3. Por external_author_name normalizado y variantes.
             # Si la interacción ya está verificada con un funcionario, su vínculo es la
             # verificación/author_id (paso 1); indexarla también por variantes de nombre
             # puede asignarla a otro funcionario con nombre parcial coincidente.
-            has_verified_employee = any(v.employee_id for v in it.verifications)
-            if it.external_author_name and not has_verified_employee:
-                norm_author = _clean_n(it.external_author_name)
-                if norm_author:
-                    ints_by_pub_and_name.setdefault((pub_key, norm_author), []).append(it)
-                    # Indexar también sin espacios o con sub-tokens para matching O(1) ultra-rápido
-                    toks = [w for w in it.external_author_name.lower().split() if len(w) >= 3]
-                    if len(toks) >= 2:
-                        ints_by_pub_and_name.setdefault((pub_key, _clean_n(f"{toks[0]} {toks[-1]}")), []).append(it)
-                        ints_by_pub_and_name.setdefault((pub_key, _clean_n(f"{toks[0]} {toks[1]}")), []).append(it)
+            if not has_verified_employee:
+                for key in it.name_keys:
+                    by_name.setdefault(key, {}).setdefault(pub_key, []).append(it)
+
+        def _person_post(pub: Publication, **values: Any) -> ActivityMatrixPersonPost:
+            title = pub.content_text or pub.external_post_id
+            return ActivityMatrixPersonPost(
+                publication_id=pub.id,
+                platform=pub.platform.name if pub.platform else "FACEBOOK",
+                external_post_id=pub.external_post_id,
+                post_url=pub.post_url,
+                post_title=title[:75] + "..." if pub.content_text and len(title) > 75 else title,
+                published_at=pub.published_at,
+                **values,
+            )
+
+        # Celda "sin actividad" de cada publicación: es idéntica para todos los funcionarios
+        empty_posts = {
+            pub.id: _person_post(
+                pub,
+                verification_status="NOT_FOUND",
+                epistemic_status_display=(
+                    "Restricción API (TikTok)" if pub.platform and pub.platform.name == "TIKTOK" else "Sin Actividad"
+                ),
+            )
+            for pub in publications
+        }
 
         # 4. Construir filas de la matriz
         rows: list[ActivityMatrixRow] = []
@@ -2100,51 +2304,29 @@ class MonitoringHubService:
             }
             aud_name_variants = ["".join(v) for v in _employee_variants(emp_dict)]
 
+            # Fuentes de coincidencia en orden de prioridad
+            sources = [
+                # A. Verificación registrada o external_author_id = CI
+                by_emp_id.get(emp_ci_clean),
+                by_author_id.get(emp_ci_clean),
+            ]
+            # B. Cuenta de Facebook / TikTok (raw y handle extraído)
+            for account_key in dict.fromkeys((clean_fb, handle_fb, clean_tt, handle_tt)):
+                if account_key:
+                    sources += [by_author_id.get(account_key), by_name.get(_clean_n(account_key))]
+            # C. Variantes de nombres bolivianos (nombre completo, 1er o 2do nombre + apellidos)
+            sources += [
+                by_name.get(name_key)
+                for name_key in dict.fromkeys((norm_full_name, norm_first_last, *aud_name_variants))
+                if name_key
+            ]
+            sources = [src for src in sources if src]
+
             for pub in publications:
-                matched_for_pub: list[Interaction] = []
-                seen_ids: set[uuid.UUID] = set()
-
-                def _add(cand_list):
-                    for item in cand_list:
-                        if item.id not in seen_ids:
-                            seen_ids.add(item.id)
-                            matched_for_pub.append(item)
-
-                # A. Coincidencia por Verificación registrada o external_author_id = CI
-                _add(ints_by_pub_and_emp_id.get((pub.id, emp_ci_clean), []))
-                _add(ints_by_pub_and_author_id.get((pub.id, emp_ci_clean), []))
-
-                # B. Coincidencia por Cuenta de Facebook / TikTok (raw y handle extraído)
-                if clean_fb:
-                    _add(ints_by_pub_and_author_id.get((pub.id, clean_fb), []))
-                    _add(ints_by_pub_and_name.get((pub.id, _clean_n(clean_fb)), []))
-                if handle_fb and handle_fb != clean_fb:
-                    _add(ints_by_pub_and_author_id.get((pub.id, handle_fb), []))
-                    _add(ints_by_pub_and_name.get((pub.id, _clean_n(handle_fb)), []))
-
-                if clean_tt:
-                    _add(ints_by_pub_and_author_id.get((pub.id, clean_tt), []))
-                    _add(ints_by_pub_and_name.get((pub.id, _clean_n(clean_tt)), []))
-                if handle_tt and handle_tt != clean_tt:
-                    _add(ints_by_pub_and_author_id.get((pub.id, handle_tt), []))
-                    _add(ints_by_pub_and_name.get((pub.id, _clean_n(handle_tt)), []))
-
-                # C. Coincidencia por Variantes de Nombres Bolivianos (Nombre Completo, 1er o 2do Nombre + Apellidos)
-                if norm_full_name:
-                    _add(ints_by_pub_and_name.get((pub.id, norm_full_name), []))
-                if norm_first_last and norm_first_last != norm_full_name:
-                    _add(ints_by_pub_and_name.get((pub.id, norm_first_last), []))
-                for v_norm in aud_name_variants:
-                    if v_norm and v_norm not in (norm_full_name, norm_first_last):
-                        _add(ints_by_pub_and_name.get((pub.id, v_norm), []))
-
-                # D. Coincidencia ultra-rápida O(1) con variaciones de nombre de funcionario
+                matched_for_pub = list({it.id: it for src in sources for it in src.get(pub.id, ())}.values())
                 if not matched_for_pub:
-                    for v_norm in aud_name_variants:
-                        if v_norm:
-                            _add(ints_by_pub_and_name.get((pub.id, v_norm), []))
-                            if matched_for_pub:
-                                break
+                    aud_posts.append(empty_posts[pub.id])
+                    continue
 
                 reaction_found: str | None = None
                 comment_found: str | None = None
@@ -2173,11 +2355,10 @@ class MonitoringHubService:
 
                     # Estado epistémico
                     if m.verifications:
-                        for v in m.verifications:
-                            if v.employee_id and v.employee_id.strip().lower() == emp_ci_clean:
-                                verif_status = v.verification_status
+                        for v_employee_id, v_status in m.verifications:
+                            verif_status = v_status
+                            if v_employee_id and v_employee_id.strip().lower() == emp_ci_clean:
                                 break
-                            verif_status = v.verification_status
                     elif verif_status == "NOT_FOUND":
                         # Hay interacción observada en la API pero sin verificación formal:
                         # se tipifica como OBSERVADO (nunca como "Confirmado" — Principio V).
@@ -2231,13 +2412,8 @@ class MonitoringHubService:
                     epistemic_display = "Confirmado Técnicamente"
 
                 aud_posts.append(
-                    ActivityMatrixPersonPost(
-                        publication_id=pub.id,
-                        platform=pub.platform.name if pub.platform else "FACEBOOK",
-                        external_post_id=pub.external_post_id,
-                        post_url=pub.post_url,
-                        post_title=pub.content_text[:75] + "..." if pub.content_text and len(pub.content_text) > 75 else (pub.content_text or pub.external_post_id),
-                        published_at=pub.published_at,
+                    _person_post(
+                        pub,
                         reaction_type=reaction_found,
                         shared=shared_found,
                         comment_text=comment_found,
@@ -2313,10 +2489,7 @@ class MonitoringHubService:
             total_publications_evaluated=len(publications),
         )
 
-        result_matrix = ActivityMatrixResponse(summary=summary, rows=rows)
-        # Guardar en caché en memoria para subsecuentes consultas casi instantáneas (0ms)
-        _activity_matrix_cache[cache_key] = (now_ts, result_matrix)
-        return result_matrix
+        return ActivityMatrixResponse(summary=summary, rows=rows)
 
     # -------------------------------------------------------------------------
     # 4. Historial de Capturas Automáticas (Auditoría y Trazabilidad)
