@@ -167,6 +167,16 @@ def resolve_org_hierarchy(direction_name: str | None, unit_name: str | None) -> 
     )
 
 
+def is_whole_direction(direction_name: str | None, unit_name: str | None) -> bool:
+    """True si lo escrito como "unidad" es en realidad la propia dirección o secretaría, no una de sus unidades."""
+    if name_key(unit_name) in _EMPTY_KEYS:
+        return False
+    if direction_name and name_key(direction_name) == name_key(unit_name):
+        return True
+    direction, unit = official_placement(direction_name, unit_name)
+    return not unit and official_direction(direction) is not None
+
+
 def same_unit(a: str | None, b: str | None) -> bool:
     """Compara nombres de unidad sin distinguir acentos, mayúsculas ni el prefijo 'Unidad de'."""
     ka, kb = _short_unit_key(a), _short_unit_key(b)

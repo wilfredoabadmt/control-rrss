@@ -47,6 +47,7 @@ async def lifespan(app: FastAPI):
 
     # Auto-sembrado seguro de roles, plataformas y superadmin inicial
     try:
+        from core.audit.service import record_audit_event
         from core.security.password import hash_password
         from database import AsyncSessionLocal, Base, activate_sqlite_fallback, async_engine
         import core.audit.models  # noqa: F401
@@ -60,7 +61,8 @@ async def lifespan(app: FastAPI):
         import modules.monitoring.models  # noqa: F401
         from modules.iam.models import Role, User
         from modules.iam.seed import seed_roles_and_permissions
-        from modules.shared.enums import UserRole
+        from modules.iam.service import IAMService
+        from modules.shared.enums import AuditAction, UserRole
         from modules.social_accounts.seed import seed_social_platforms
         from sqlalchemy import select, text
         from sqlalchemy.orm import selectinload
@@ -183,6 +185,26 @@ async def lifespan(app: FastAPI):
                 elif existing_admin.workspace_type != "GLOBAL":
                     existing_admin.workspace_type = "GLOBAL"
                     await session.commit()
+
+                # Cuentas con su dirección escrita en el lugar de la unidad: no veían a nadie del padrón
+                stmt_units = select(User).where(User.assigned_unit.is_not(None)).options(selectinload(User.roles))
+                fixed_users = [u for u in (await session.execute(stmt_units)).scalars().all() if IAMService.normalize_workspace(u)]
+                if fixed_users:
+                    for u in fixed_users:
+                        await record_audit_event(
+                            db=session,
+                            action=AuditAction.UPDATE,
+                            entity_name="User",
+                            entity_id=str(u.id),
+                            user_id="SYSTEM",
+                            new_state={
+                                "assigned_direction": u.assigned_direction,
+                                "assigned_unit": None,
+                                "workspace_type": u.workspace_type,
+                            },
+                        )
+                    await session.commit()
+                    logger.info("user_workspaces_normalized", count=len(fixed_users))
 
                 # Limpieza de publicaciones sintéticas heredadas para garantizar datos reales (Principio V)
                 try:

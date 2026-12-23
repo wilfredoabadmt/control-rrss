@@ -23,6 +23,7 @@ from modules.shared.exceptions import (
     EntityNotFoundException,
     ValidationException,
 )
+from modules.shared.organigrama import is_whole_direction, official_placement
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -213,6 +214,19 @@ class IAMService:
         return [roles_by_name[name] for name in cleaned_names]
 
     @staticmethod
+    def normalize_workspace(user: User) -> bool:
+        """
+        Una cuenta cuya "unidad" es en realidad la propia dirección trabaja con toda la dirección. Si se
+        deja como unidad no ve a nadie, porque el personal está registrado en las unidades que dependen de ella.
+        """
+        if not is_whole_direction(user.assigned_direction, user.assigned_unit):
+            return False
+        user.assigned_direction = official_placement(user.assigned_direction, user.assigned_unit)[0]
+        user.assigned_unit = None
+        user.workspace_type = "DIRECTION"
+        return True
+
+    @staticmethod
     def _ensure_can_manage_admins(
         current_user: User | None,
         target: User | None = None,
@@ -274,6 +288,7 @@ class IAMService:
             workspace_type=ws_type,
             roles=roles,
         )
+        IAMService.normalize_workspace(new_user)
         db.add(new_user)
         await db.flush()
 
@@ -340,6 +355,7 @@ class IAMService:
             ws_type = user_in.workspace_type.upper().strip()
             if ws_type in ("GLOBAL", "DIRECTION", "UNIT", "AUTONOMOUS"):
                 user.workspace_type = ws_type
+        IAMService.normalize_workspace(user)
         if user_in.email is not None:
             new_email = str(user_in.email).lower().strip()
             if new_email != user.email:

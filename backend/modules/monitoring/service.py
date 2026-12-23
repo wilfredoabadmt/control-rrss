@@ -1240,9 +1240,8 @@ class MonitoringHubService:
                 if ws_type == "AUTONOMOUS" or (not user_unit and not user_dir):
                     stmt = stmt.where(Employee.created_by_user_id == current_user.id)
                 elif user_unit:
-                    u_norm = user_unit.strip().lower()
                     unit_filter = or_(
-                        Employee.organizational_unit.has(func.lower(func.trim(OrganizationalUnit.name)) == u_norm),
+                        Employee.organizational_unit_id.in_(await EmployeeService.unit_ids_named(db, user_unit)),
                         (Employee.organizational_unit_id.is_(None) & (Employee.created_by_user_id == current_user.id)),
                     )
                     stmt = stmt.where(unit_filter)

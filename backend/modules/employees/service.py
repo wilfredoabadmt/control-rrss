@@ -29,6 +29,7 @@ from modules.shared.organigrama import (
     is_unique_name,
     name_key,
     official_placement,
+    same_unit,
     secretaria_of,
 )
 from modules.social_accounts.accounts import AccountBook, active_accounts_by_employee
@@ -469,6 +470,16 @@ class EmployeeService:
         return False
 
     @staticmethod
+    async def unit_ids_named(db: AsyncSession, unit_name: str) -> list[uuid.UUID]:
+        """
+        Dependencias que corresponden a una unidad, aunque estén escritas de otra forma
+        ("Prensa" y "Unidad de Prensa"): si no, su personal desaparece del padrón de esa unidad.
+        """
+        rows = await db.execute(select(OrganizationalUnit.id, OrganizationalUnit.name))
+        exact = unit_name.strip().lower()
+        return [i for i, name in rows if (name or "").strip().lower() == exact or same_unit(name, unit_name)]
+
+    @staticmethod
     def is_accessible_by_user(emp: Employee, current_user: User | None) -> bool:
         """Verifica si un funcionario pertenece al espacio de trabajo accesible por el usuario (REQ-EMP-005)."""
         if not current_user:
@@ -482,8 +493,8 @@ class EmployeeService:
 
         # Si el usuario tiene una unidad asignada, SOLO puede acceder a funcionarios de su unidad
         if user_unit:
-            u_clean = user_unit.strip().lower()
-            if emp.organizational_unit and (emp.organizational_unit.name or "").strip().lower() == u_clean:
+            unit_name = emp.organizational_unit.name if emp.organizational_unit else ""
+            if unit_name and (unit_name.strip().lower() == user_unit.strip().lower() or same_unit(unit_name, user_unit)):
                 return True
             if not emp.organizational_unit_id and emp.created_by_user_id == current_user.id:
                 return True
@@ -550,7 +561,7 @@ class EmployeeService:
             if user_unit:
                 stmt_target_ou = select(OrganizationalUnit).where(OrganizationalUnit.id == new_unit_id)
                 target_ou = (await db.execute(stmt_target_ou)).scalar_one_or_none()
-                if target_ou and (target_ou.name or "").strip().lower() != user_unit.strip().lower():
+                if target_ou and target_ou.id not in await EmployeeService.unit_ids_named(db, user_unit):
                     raise ValidationException("No cuenta con permisos para transferir funcionarios a otra unidad organizacional.")
 
         prev_unit_id = emp.organizational_unit_id
@@ -878,9 +889,8 @@ class EmployeeService:
                 query = query.where(indiv_filter)
                 count_query = count_query.where(indiv_filter)
             elif user_unit:
-                u_norm = user_unit.strip().lower()
                 unit_filter = or_(
-                    Employee.organizational_unit.has(func.lower(func.trim(OrganizationalUnit.name)) == u_norm),
+                    Employee.organizational_unit_id.in_(await EmployeeService.unit_ids_named(db, user_unit)),
                     (Employee.organizational_unit_id.is_(None) & (Employee.created_by_user_id == current_user.id)),
                 )
                 query = query.where(unit_filter)
