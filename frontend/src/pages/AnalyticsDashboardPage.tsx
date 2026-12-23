@@ -1432,9 +1432,17 @@ export const AnalyticsDashboardPage: React.FC = () => {
               </div>
             </div>
 
-            {/* Tabla Responsiva sin scroll horizontal */}
-            <div className="table-responsive">
-              <table className="analytics-table responsive-table">
+            {/* Anchos fijos: los textos largos bajan de línea y la tabla nunca se sale de la tarjeta */}
+            <div className="table-responsive" style={{ overflowX: 'auto' }}>
+              <table
+                className="analytics-table responsive-table"
+                style={{ tableLayout: 'fixed', minWidth: '1004px', overflowWrap: 'break-word' }}
+              >
+                <colgroup>
+                  {[42, undefined, undefined, undefined, 200, 60, 74, 84, 100, 112].map((width, i) => (
+                    <col key={i} style={{ width }} />
+                  ))}
+                </colgroup>
                 <thead>
                   <tr>
                     <th>N°</th>
@@ -1485,9 +1493,6 @@ export const AnalyticsDashboardPage: React.FC = () => {
                             style={{
                               fontWeight: 600,
                               color: '#ffffff',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              whiteSpace: 'nowrap',
                               fontSize: '0.82rem',
                             }}
                             title={emp.full_name}
@@ -1501,9 +1506,6 @@ export const AnalyticsDashboardPage: React.FC = () => {
                             style={{
                               fontWeight: 600,
                               color: '#f1f5f9',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              whiteSpace: 'nowrap',
                               fontSize: '0.79rem',
                             }}
                             title={emp.direction}
@@ -1515,9 +1517,6 @@ export const AnalyticsDashboardPage: React.FC = () => {
                               style={{
                                 fontSize: '0.68rem',
                                 color: 'var(--text-muted)',
-                                overflow: 'hidden',
-                                textOverflow: 'ellipsis',
-                                whiteSpace: 'nowrap',
                               }}
                               title={emp.secretaria}
                             >
@@ -1530,9 +1529,6 @@ export const AnalyticsDashboardPage: React.FC = () => {
                             style={{
                               color: '#cbd5e1',
                               fontWeight: 500,
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              whiteSpace: 'nowrap',
                               fontSize: '0.79rem',
                             }}
                             title={emp.unit || 'No asignada'}
@@ -1543,9 +1539,6 @@ export const AnalyticsDashboardPage: React.FC = () => {
                             style={{
                               fontSize: '0.68rem',
                               color: 'var(--text-faint)',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              whiteSpace: 'nowrap',
                             }}
                             title={emp.position}
                           >
