@@ -67,6 +67,81 @@ export const getEmployeeDirection = (emp: EmployeeItem): string => {
   return 'Despacho Alcalde';
 };
 
+/** Valor del formulario para quien trabaja en la propia dirección y no en una de sus unidades. */
+const SIN_UNIDAD_DEPENDIENTE = '__DIRECCION__';
+
+/** Una dirección sin unidades no da nada que elegir: su personal depende directamente de ella. */
+const unidadInicial = (direccion: string): string =>
+  direccion && !ORGANIGRAMA_GAMEA[direccion]?.length ? SIN_UNIDAD_DEPENDIENTE : '';
+
+/** El backend ubica en la dirección a quien lleva el nombre de la dirección como unidad. */
+const unidadParaGuardar = (unidad: string, direccion: string): string =>
+  unidad === SIN_UNIDAD_DEPENDIENTE ? direccion : unidad;
+
+interface OrgSelectProps {
+  value: string;
+  onChange: (value: string) => void;
+}
+
+const DireccionSelect: React.FC<OrgSelectProps> = ({ value, onChange }) => (
+  <select
+    className="form-input"
+    aria-label="Dirección o dependencia superior"
+    required
+    value={value}
+    onChange={(e) => onChange(e.target.value)}
+    style={{
+      background: 'var(--bg-secondary)',
+      color: '#fff',
+      borderColor: value ? 'var(--primary-500)' : 'var(--border-subtle)',
+    }}
+  >
+    <option value="">-- Seleccionar Dirección / Dependencia --</option>
+    {/* Lo registrado fuera de la lista (p. ej. una secretaría) se muestra en vez de quedar en blanco */}
+    {value && !LISTA_DIRECCIONES.includes(value) && <option value={value}>{value}</option>}
+    {LISTA_DIRECCIONES.map((dir) => (
+      <option key={dir} value={dir}>
+        {dir}
+      </option>
+    ))}
+  </select>
+);
+
+const UnidadSelect: React.FC<OrgSelectProps & { direccion: string }> = ({ direccion, value, onChange }) => {
+  const unidades = ORGANIGRAMA_GAMEA[direccion] || [];
+  return (
+    <select
+      className="form-input"
+      aria-label="Unidad organizacional"
+      required
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      disabled={!direccion}
+      style={{
+        background: 'var(--bg-secondary)',
+        color: !direccion ? 'var(--text-faint)' : '#fff',
+        cursor: !direccion ? 'not-allowed' : 'pointer',
+        borderColor: value ? '#10b981' : 'var(--border-subtle)',
+      }}
+    >
+      <option value="">
+        {!direccion
+          ? '-- Primero seleccione una Dirección / Dependencia --'
+          : '-- Seleccionar Unidad correspondiente --'}
+      </option>
+      {direccion && <option value={SIN_UNIDAD_DEPENDIENTE}>Sin unidad: depende directamente de la dirección</option>}
+      {value && value !== SIN_UNIDAD_DEPENDIENTE && !unidades.includes(value) && (
+        <option value={value}>{value} (no figura en el organigrama)</option>
+      )}
+      {unidades.map((u) => (
+        <option key={u} value={u}>
+          {u}
+        </option>
+      ))}
+    </select>
+  );
+};
+
 interface EmployeesPageProps {
   onNavigate?: (page: ActivePage) => void;
 }
@@ -184,7 +259,12 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
 
   const handleOpenCreateModal = () => {
     if (user?.assigned_direction) {
-      setNewDireccion(user.assigned_direction.replace(/alcaldesa/gi, 'Alcalde'));
+      const asignada = user.assigned_direction.replace(/alcaldesa/gi, 'Alcalde');
+      const dir = direccionOficial(asignada) || asignada;
+      if (dir !== newDireccion) {
+        setNewDireccion(dir);
+        setNewUnit(unidadInicial(dir));
+      }
     }
     if (user?.assigned_unit) {
       setNewUnit(user.assigned_unit);
@@ -258,10 +338,15 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
     setEditLastName(emp.last_name);
     setEditCi(emp.id_document?.replace('***', '') || emp.id);
 
-    // Deducir la Dirección con la función unificada del Organigrama
-    const dir = getEmployeeDirection(emp);
+    // Nombres oficiales: escritos de otra forma no coinciden con ninguna opción y el campo sale en blanco
+    const unidadRegistrada = (emp.org_unit_name || '').replace(/alcaldesa/gi, 'Alcalde');
+    const lugar = ubicacionOficial(
+      (emp.parent_unit_name || emp.direction_name || '').replace(/alcaldesa/gi, 'Alcalde'),
+      unidadRegistrada
+    );
+    const dir = lugar.direccion || getEmployeeDirection(emp);
     setEditDireccion(dir);
-    setEditUnit(emp.org_unit_name ? emp.org_unit_name.replace(/alcaldesa/gi, 'Alcalde') : '');
+    setEditUnit(lugar.unidad || (unidadRegistrada ? SIN_UNIDAD_DEPENDIENTE : unidadInicial(dir)));
     setEditPosition(emp.position_title || 'Funcionario Municipal');
     setEditEmail(emp.email || '');
     setEditAccounts(draftsFrom(emp));
@@ -281,7 +366,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
     const targetDir = user?.assigned_unit ? (user.assigned_direction || editDireccion) : editDireccion;
     const targetUnit = user?.assigned_unit ? user.assigned_unit : editUnit;
     const sanitizedDirection = targetDir.replace(/alcaldesa/gi, 'Alcalde');
-    const sanitizedUnit = targetUnit.replace(/alcaldesa/gi, 'Alcalde');
+    const sanitizedUnit = unidadParaGuardar(targetUnit, sanitizedDirection).replace(/alcaldesa/gi, 'Alcalde');
 
     try {
       await updateEmployeeApi(empId, {
@@ -444,7 +529,10 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
 
     const targetDir = newDireccion || user?.assigned_direction || 'Despacho Alcalde';
     const sanitizedDirection = targetDir.replace(/alcaldesa/gi, 'Alcalde');
-    const sanitizedUnit = (newUnit || user?.assigned_unit || '').replace(/alcaldesa/gi, 'Alcalde');
+    const sanitizedUnit = unidadParaGuardar(newUnit || user?.assigned_unit || '', sanitizedDirection).replace(
+      /alcaldesa/gi,
+      'Alcalde'
+    );
 
     try {
       await createEmployeeApi({
@@ -1961,28 +2049,13 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
                     🏢 {editDireccion || user.assigned_direction?.replace(/alcaldesa/gi, 'Alcalde') || 'Dirección Asignada'}
                   </div>
                 ) : (
-                  <select
-                    className="form-input"
-                    required
+                  <DireccionSelect
                     value={editDireccion}
-                    onChange={(e) => {
-                      const selDir = e.target.value;
-                      setEditDireccion(selDir);
-                      setEditUnit('');
+                    onChange={(dir) => {
+                      setEditDireccion(dir);
+                      setEditUnit(unidadInicial(dir));
                     }}
-                    style={{
-                      background: 'var(--bg-secondary)',
-                      color: '#fff',
-                      borderColor: editDireccion ? 'var(--primary-500)' : 'var(--border-subtle)',
-                    }}
-                  >
-                    <option value="">-- Seleccionar Dirección / Dependencia --</option>
-                    {LISTA_DIRECCIONES.map((dir) => (
-                      <option key={dir} value={dir}>
-                        {dir}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 )}
               </div>
 
@@ -2001,34 +2074,10 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
                       fontWeight: 600,
                     }}
                   >
-                    🏛️ {editUnit || user.assigned_unit}
+                    🏛️ {user.assigned_unit}
                   </div>
                 ) : (
-                  <select
-                    className="form-input"
-                    required
-                    value={editUnit}
-                    onChange={(e) => setEditUnit(e.target.value)}
-                    disabled={!editDireccion}
-                    style={{
-                      background: 'var(--bg-secondary)',
-                      color: !editDireccion ? 'var(--text-faint)' : '#fff',
-                      cursor: !editDireccion ? 'not-allowed' : 'pointer',
-                      borderColor: editUnit ? '#10b981' : 'var(--border-subtle)',
-                    }}
-                  >
-                    <option value="">
-                      {!editDireccion
-                        ? '-- Primero seleccione una Dirección / Dependencia --'
-                        : '-- Seleccionar Unidad correspondiente --'}
-                    </option>
-                    {editDireccion &&
-                      (ORGANIGRAMA_GAMEA[editDireccion] || []).map((u) => (
-                        <option key={u} value={u}>
-                          {u}
-                        </option>
-                      ))}
-                  </select>
+                  <UnidadSelect direccion={editDireccion} value={editUnit} onChange={setEditUnit} />
                 )}
               </div>
 
@@ -2582,28 +2631,13 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
                     </span>
                   </div>
                 ) : (
-                  <select
-                    className="form-input"
-                    required
+                  <DireccionSelect
                     value={newDireccion}
-                    onChange={(e) => {
-                      const selDir = e.target.value;
-                      setNewDireccion(selDir);
-                      setNewUnit('');
+                    onChange={(dir) => {
+                      setNewDireccion(dir);
+                      setNewUnit(unidadInicial(dir));
                     }}
-                    style={{
-                      background: 'var(--bg-secondary)',
-                      color: '#fff',
-                      borderColor: newDireccion ? 'var(--primary-500)' : 'var(--border-subtle)',
-                    }}
-                  >
-                    <option value="">-- Seleccionar Dirección / Dependencia --</option>
-                    {LISTA_DIRECCIONES.map((dir) => (
-                      <option key={dir} value={dir}>
-                        {dir}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 )}
               </div>
 
@@ -2632,34 +2666,10 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
                   </div>
                 ) : (
                   <>
-                    <select
-                      className="form-input"
-                      required
-                      value={newUnit}
-                      onChange={(e) => setNewUnit(e.target.value)}
-                      disabled={!newDireccion}
-                      style={{
-                        background: 'var(--bg-secondary)',
-                        color: !newDireccion ? 'var(--text-faint)' : '#fff',
-                        cursor: !newDireccion ? 'not-allowed' : 'pointer',
-                        borderColor: newUnit ? '#10b981' : 'var(--border-subtle)',
-                      }}
-                    >
-                      <option value="">
-                        {!newDireccion
-                          ? '-- Primero seleccione una Dirección / Dependencia --'
-                          : '-- Seleccionar Unidad correspondiente --'}
-                      </option>
-                      {newDireccion &&
-                        (ORGANIGRAMA_GAMEA[newDireccion] || []).map((u) => (
-                          <option key={u} value={u}>
-                            {u}
-                          </option>
-                        ))}
-                    </select>
-                    {newDireccion && (
+                    <UnidadSelect direccion={newDireccion} value={newUnit} onChange={setNewUnit} />
+                    {!!ORGANIGRAMA_GAMEA[newDireccion]?.length && (
                       <span style={{ fontSize: '0.72rem', color: '#38bdf8', marginTop: '4px', display: 'block' }}>
-                        Mostrando únicamente las {ORGANIGRAMA_GAMEA[newDireccion]?.length || 0} unidades pertenecientes a{' '}
+                        Mostrando únicamente las {ORGANIGRAMA_GAMEA[newDireccion].length} unidades pertenecientes a{' '}
                         <strong>{newDireccion}</strong>
                       </span>
                     )}
