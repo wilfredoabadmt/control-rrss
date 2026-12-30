@@ -78,6 +78,14 @@ const unidadInicial = (direccion: string): string =>
 const unidadParaGuardar = (unidad: string, direccion: string): string =>
   unidad === SIN_UNIDAD_DEPENDIENTE ? direccion : unidad;
 
+/** "Subalcaldías" solo agrupa: nadie trabaja en ella, sino en una subalcaldía concreta. */
+const DEPENDENCIAS_POR_SECRETARIA = ESTRUCTURA_ORGANICA_GAMEA.map((s) => {
+  const direcciones = s.direcciones.map((d) => d.nombre);
+  const elegible = s.nombre !== 'Subalcaldías' && !direcciones.includes(s.nombre);
+  return { secretaria: s.nombre, opciones: elegible ? [s.nombre, ...direcciones] : direcciones };
+});
+const LISTA_DEPENDENCIAS = DEPENDENCIAS_POR_SECRETARIA.flatMap((g) => g.opciones);
+
 interface OrgSelectProps {
   value: string;
   onChange: (value: string) => void;
@@ -97,18 +105,25 @@ const DireccionSelect: React.FC<OrgSelectProps> = ({ value, onChange }) => (
     }}
   >
     <option value="">-- Seleccionar Dirección / Dependencia --</option>
-    {/* Lo registrado fuera de la lista (p. ej. una secretaría) se muestra en vez de quedar en blanco */}
-    {value && !LISTA_DIRECCIONES.includes(value) && <option value={value}>{value}</option>}
-    {LISTA_DIRECCIONES.map((dir) => (
-      <option key={dir} value={dir}>
-        {dir}
-      </option>
+    {/* Lo registrado fuera del organigrama se muestra en vez de quedar en blanco */}
+    {value && !LISTA_DEPENDENCIAS.includes(value) && <option value={value}>{value}</option>}
+    {DEPENDENCIAS_POR_SECRETARIA.map((g) => (
+      <optgroup key={g.secretaria} label={g.secretaria}>
+        {g.opciones.map((dir) => (
+          <option key={dir} value={dir}>
+            {dir}
+          </option>
+        ))}
+      </optgroup>
     ))}
   </select>
 );
 
 const UnidadSelect: React.FC<OrgSelectProps & { direccion: string }> = ({ direccion, value, onChange }) => {
   const unidades = ORGANIGRAMA_GAMEA[direccion] || [];
+  const etiquetaSinUnidad = `Sin unidad: depende directamente de la ${
+    direccion.startsWith('Secretaría') ? 'secretaría' : 'dirección'
+  }`;
   return (
     <select
       className="form-input"
@@ -129,7 +144,7 @@ const UnidadSelect: React.FC<OrgSelectProps & { direccion: string }> = ({ direcc
           ? '-- Primero seleccione una Dirección / Dependencia --'
           : '-- Seleccionar Unidad correspondiente --'}
       </option>
-      {direccion && <option value={SIN_UNIDAD_DEPENDIENTE}>Sin unidad: depende directamente de la dirección</option>}
+      {direccion && <option value={SIN_UNIDAD_DEPENDIENTE}>{etiquetaSinUnidad}</option>}
       {value && value !== SIN_UNIDAD_DEPENDIENTE && !unidades.includes(value) && (
         <option value={value}>{value} (no figura en el organigrama)</option>
       )}
