@@ -36,7 +36,17 @@ import {
 import { monitoringApi } from '../api/monitoring';
 import { ActivePage } from '../components/Sidebar';
 import { SocialAccountLinks, SocialAccountsEditor } from '../components/SocialAccounts';
-import { LISTA_DIRECCIONES, ORGANIGRAMA_GAMEA } from '../data/organigrama';
+import {
+  ESTRUCTURA_ORGANICA_GAMEA,
+  LISTA_DIRECCIONES,
+  LISTA_SECRETARIAS,
+  ORGANIGRAMA_GAMEA,
+  claveUnidad,
+  direccionOficial,
+  findSecretariaForDireccion,
+  getUnidadesByDireccion,
+  ubicacionOficial,
+} from '../data/organigrama';
 import { useAuth } from '../context/AuthContext';
 import { UserRole } from '../types';
 import { SocialAccountDraft, accountsOf, accountsSearchText, draftsFrom, draftsToPayload } from '../utils/socialAccounts';
@@ -70,6 +80,14 @@ const stickyActionsCell: React.CSSProperties = {
   background: 'var(--bg-secondary)',
 };
 
+const orgFilterStyle: React.CSSProperties = {
+  height: '38px',
+  padding: '4px 10px',
+  fontSize: '0.8rem',
+  width: '210px',
+  background: 'var(--bg-secondary)',
+};
+
 export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
   const { user, hasRole } = useAuth();
 
@@ -80,10 +98,23 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
 
   // Filtros
   const [search, setSearch] = useState('');
-  const defaultDirectionFilter = user?.assigned_direction
-    ? user.assigned_direction.replace(/alcaldesa/gi, 'Alcalde')
-    : 'ALL';
+  // Quien tiene una dirección asignada empieza con ella elegida. Si no figura en el organigrama queda
+  // en "todas": el backend ya limita la lista a su propio personal. Con una unidad fija estos filtros
+  // no se muestran, así que tampoco se aplican.
+  const assignedDirection = user?.assigned_unit
+    ? null
+    : direccionOficial(user?.assigned_direction?.replace(/alcaldesa/gi, 'Alcalde'));
+  const defaultSecretariaFilter = findSecretariaForDireccion(assignedDirection || '') || 'ALL';
+  const defaultDirectionFilter =
+    assignedDirection && LISTA_DIRECCIONES.includes(assignedDirection) ? assignedDirection : 'ALL';
+  const [filterSecretaria, setFilterSecretaria] = useState<string>(defaultSecretariaFilter);
   const [filterDireccion, setFilterDireccion] = useState<string>(defaultDirectionFilter);
+  const [filterUnidad, setFilterUnidad] = useState<string>('ALL');
+  const resetOrgFilters = () => {
+    setFilterSecretaria(defaultSecretariaFilter);
+    setFilterDireccion(defaultDirectionFilter);
+    setFilterUnidad('ALL');
+  };
   const [filterStatus, setFilterStatus] = useState<string>('ALL'); // ALL | ACTIVE | INACTIVE
   const [filterSocial, setFilterSocial] = useState<string>('ALL'); // ALL | HAS_FB | HAS_TT | BOTH | NONE
 
@@ -473,6 +504,8 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
     }
   };
 
+  const unidadesFiltro = getUnidadesByDireccion(filterSecretaria, filterDireccion);
+
   // Filtrado reactivo en cliente
   const filteredEmployees = useMemo(() => {
     return employees.filter((emp) => {
@@ -493,16 +526,15 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
         if (!match) return false;
       }
 
-      // Filtro de Dirección
-      if (filterDireccion !== 'ALL') {
-        const empDir = getEmployeeDirection(emp);
-        if (empDir !== filterDireccion) {
-          // Revisar si la unidad pertenece a esa dirección en el organigrama
-          const validUnits = ORGANIGRAMA_GAMEA[filterDireccion] || [];
-          if (!validUnits.includes(emp.org_unit_name || '')) {
-            return false;
-          }
-        }
+      // Filtros del organigrama: Secretaría > Dirección o Subalcaldía > Unidad
+      if (filterSecretaria !== 'ALL' || filterDireccion !== 'ALL' || filterUnidad !== 'ALL') {
+        const lugar = ubicacionOficial(
+          (emp.parent_unit_name || emp.direction_name || '').replace(/alcaldesa/gi, 'Alcalde'),
+          (emp.org_unit_name || '').replace(/alcaldesa/gi, 'Alcalde')
+        );
+        if (filterSecretaria !== 'ALL' && lugar.secretaria !== filterSecretaria) return false;
+        if (filterDireccion !== 'ALL' && lugar.direccion !== filterDireccion) return false;
+        if (filterUnidad !== 'ALL' && claveUnidad(lugar.unidad) !== claveUnidad(filterUnidad)) return false;
       }
 
       // Filtro de Estado
@@ -517,7 +549,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
 
       return true;
     });
-  }, [employees, search, filterDireccion, filterStatus, filterSocial]);
+  }, [employees, search, filterSecretaria, filterDireccion, filterUnidad, filterStatus, filterSocial]);
 
   // Paginación de la tabla: slice de la página actual según cantidad de registros por página
   const paginatedEmployees = useMemo(() => {
@@ -531,7 +563,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
   // Volver a la primera página al cambiar búsqueda, filtros o cantidad de registros
   useEffect(() => {
     setCurrentPage(1);
-  }, [search, filterDireccion, filterStatus, filterSocial, pageSize]);
+  }, [search, filterSecretaria, filterDireccion, filterUnidad, filterStatus, filterSocial, pageSize]);
 
   // =========================================================================
   // GESTIÓN DE SELECCIÓN Y ELIMINACIÓN EN LOTE (BULK DELETE)
@@ -992,25 +1024,71 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
               🏛️ Unidad: <strong>{user.assigned_unit}</strong>
             </div>
           ) : (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
               <Filter size={14} color="var(--text-muted)" />
               <select
-                value={filterDireccion}
-                onChange={(e) => setFilterDireccion(e.target.value)}
-                className="form-input"
-                style={{
-                  height: '38px',
-                  padding: '4px 10px',
-                  fontSize: '0.8rem',
-                  minWidth: '180px',
-                  maxWidth: '240px',
-                  background: 'var(--bg-secondary)',
+                aria-label="Filtrar por secretaría"
+                value={filterSecretaria}
+                onChange={(e) => {
+                  setFilterSecretaria(e.target.value);
+                  setFilterDireccion('ALL');
+                  setFilterUnidad('ALL');
                 }}
+                className="form-input"
+                style={orgFilterStyle}
               >
-                <option value="ALL">Todas las Direcciones</option>
-                {LISTA_DIRECCIONES.map((d) => (
-                  <option key={d} value={d}>
-                    {d}
+                <option value="ALL">Todas las Secretarías</option>
+                {LISTA_SECRETARIAS.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Filtrar por dirección o subalcaldía"
+                value={filterDireccion}
+                onChange={(e) => {
+                  const dir = e.target.value;
+                  setFilterDireccion(dir);
+                  setFilterUnidad('ALL');
+                  if (dir !== 'ALL') setFilterSecretaria(findSecretariaForDireccion(dir) || 'ALL');
+                }}
+                className="form-input"
+                style={orgFilterStyle}
+              >
+                <option value="ALL">
+                  {filterSecretaria === 'Subalcaldías' ? 'Todas las Subalcaldías' : 'Todas las Direcciones'}
+                </option>
+                {ESTRUCTURA_ORGANICA_GAMEA.filter(
+                  (s) => filterSecretaria === 'ALL' || s.nombre === filterSecretaria
+                ).map((s) => (
+                  <optgroup key={s.nombre} label={s.nombre}>
+                    {s.direcciones.map((d) => (
+                      <option key={d.nombre} value={d.nombre}>
+                        {d.nombre === s.nombre ? `${d.nombre} (dependencia directa)` : d.nombre}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+              <select
+                aria-label="Filtrar por unidad"
+                value={filterUnidad}
+                onChange={(e) => setFilterUnidad(e.target.value)}
+                disabled={unidadesFiltro.length === 0}
+                className="form-input"
+                style={{ ...orgFilterStyle, opacity: unidadesFiltro.length === 0 ? 0.5 : 1 }}
+              >
+                <option value="ALL">
+                  {filterSecretaria === 'ALL'
+                    ? 'Unidad: elija una secretaría'
+                    : unidadesFiltro.length === 0
+                    ? 'Sin unidades dependientes'
+                    : 'Todas las Unidades'}
+                </option>
+                {unidadesFiltro.map((u) => (
+                  <option key={u} value={u}>
+                    {u}
                   </option>
                 ))}
               </select>
@@ -1056,7 +1134,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
           <button
             onClick={() => {
                             setSearch('');
-                            setFilterDireccion(defaultDirectionFilter);
+                            resetOrgFilters();
                             setFilterStatus('ALL');
                             setFilterSocial('ALL');
               fetchEmployees();
@@ -1150,7 +1228,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
               <option value="all">Todos</option>
             </select>
           </div>
-          {search.trim() || filterDireccion !== 'ALL' || filterStatus !== 'ALL' || filterSocial !== 'ALL' ? (
+          {search.trim() || filterSecretaria !== 'ALL' || filterDireccion !== 'ALL' || filterUnidad !== 'ALL' || filterStatus !== 'ALL' || filterSocial !== 'ALL' ? (
             <span
               style={{
                 fontSize: '0.74rem',
@@ -1381,7 +1459,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNavigate }) => {
                         <button
                           onClick={() => {
                             setSearch('');
-              setFilterDireccion(defaultDirectionFilter);
+              resetOrgFilters();
                             setFilterStatus('ALL');
                             setFilterSocial('ALL');
                           }}

@@ -630,3 +630,124 @@ export function findSecretariaForUnidad(unidad: string): string | null {
   }
   return null;
 }
+
+// ---------------------------------------------------------------------------
+// Ubicación oficial de un funcionario. Mismo criterio que official_placement en
+// backend/modules/shared/organigrama.py: ignora acentos, mayúsculas y el prefijo "Unidad de".
+// ---------------------------------------------------------------------------
+export interface UbicacionOrganica {
+  secretaria: string;
+  direccion: string;
+  unidad: string;
+}
+
+/** Clave de comparación: sin acentos, mayúsculas, puntuación ni espacios repetidos. */
+export function claveNombre(nombre?: string | null): string {
+  return (nombre || '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+/** Clave de una unidad sin el prefijo: "Unidad De Prensa" y "Prensa" coinciden. */
+export function claveUnidad(nombre?: string | null): string {
+  const clave = claveNombre(nombre).replace(/^unidad (?:(?:de la|de los|de las|del|de) )?/, '');
+  return clave === 'imagen corporativo' ? 'imagen corporativa' : clave;
+}
+
+const CLAVES_VACIAS = new Set([
+  '', 'none', 'nan', 'no asignada', 'no especificada', 'sin unidad asignada', 'otras direcciones',
+]);
+
+const ALIAS_DIRECCIONES: Record<string, string> = {
+  dicom: 'Dirección de Comunicación',
+  dircom: 'Dirección de Comunicación',
+  dcom: 'Dirección de Comunicación',
+  rrhh: 'Dirección de Talento Humano',
+  dth: 'Dirección de Talento Humano',
+};
+
+const SECRETARIA_POR_CLAVE = new Map(LISTA_SECRETARIAS.map((s) => [claveNombre(s), s]));
+const DIRECCION_POR_CLAVE = new Map<string, UbicacionOrganica>();
+const UNIDADES_POR_CLAVE = new Map<string, UbicacionOrganica[]>();
+for (const sec of ESTRUCTURA_ORGANICA_GAMEA) {
+  for (const dir of sec.direcciones) {
+    DIRECCION_POR_CLAVE.set(claveNombre(dir.nombre), { secretaria: sec.nombre, direccion: dir.nombre, unidad: '' });
+    for (const unidad of dir.unidades) {
+      const clave = claveUnidad(unidad);
+      const ubicaciones = UNIDADES_POR_CLAVE.get(clave) || [];
+      ubicaciones.push({ secretaria: sec.nombre, direccion: dir.nombre, unidad });
+      UNIDADES_POR_CLAVE.set(clave, ubicaciones);
+    }
+  }
+}
+
+function buscarUnidad(nombre: string, direccion?: string | null): UbicacionOrganica | null {
+  const opciones = UNIDADES_POR_CLAVE.get(claveUnidad(nombre)) || [];
+  const propia = opciones.find((o) => o.direccion === direccion);
+  if (propia) return propia;
+  // Un nombre repetido (unidades de las subalcaldías) no permite deducir la dirección
+  if (opciones.length !== 1) return null;
+  const direccionConocida = !!direccion && DIRECCION_POR_CLAVE.has(claveNombre(direccion));
+  if (direccionConocida && claveNombre(nombre) !== claveNombre(opciones[0].unidad)) return null;
+  return opciones[0];
+}
+
+/** Nombre oficial de una dirección, subalcaldía o secretaría; null si no figura en el organigrama. */
+export function direccionOficial(nombre?: string | null): string | null {
+  const clave = claveNombre(nombre);
+  if (CLAVES_VACIAS.has(clave)) return null;
+  const directa = DIRECCION_POR_CLAVE.get(clave)?.direccion || SECRETARIA_POR_CLAVE.get(clave) || ALIAS_DIRECCIONES[clave];
+  if (directa) return directa;
+  if (/sub ?alcald|distrito/.test(clave)) {
+    const numero = Number(clave.match(/\b(?:d ?)?0?(\d{1,2})\b/)?.[1]);
+    if (numero >= 1 && numero <= 14) return `Subalcaldía Distrito Municipal ${numero}`;
+    return clave.includes('alcald') ? 'Subalcaldías' : null;
+  }
+  if (clave.startsWith('unidad ')) return null;
+  if (clave.includes('comunicaci') && !buscarUnidad(nombre || '')) return 'Dirección de Comunicación';
+  if (clave.includes('talento humano') || clave.includes('recursos humanos')) return 'Dirección de Talento Humano';
+  if (clave.includes('asesor') && clave.includes('legal') && !buscarUnidad(nombre || '')) {
+    return 'Dirección General de Asesoría Legal';
+  }
+  if (clave === 'direccion planificacion') return 'Dirección de Planificación';
+  for (const prefijo of ['direccion de ', 'direccion del ', 'direccion ']) {
+    const encontrada = DIRECCION_POR_CLAVE.get(prefijo + clave);
+    if (encontrada) return encontrada.direccion;
+  }
+  return null;
+}
+
+function secretariaDe(direccion?: string | null): string {
+  const clave = claveNombre(direccion);
+  return DIRECCION_POR_CLAVE.get(clave)?.secretaria || SECRETARIA_POR_CLAVE.get(clave) || '';
+}
+
+/** Lugar que ocupa un funcionario en el organigrama. Lo que no figura en él se devuelve como se escribió. */
+export function ubicacionOficial(direccion?: string | null, unidad?: string | null): UbicacionOrganica {
+  const dirEscrita = (direccion || '').trim();
+  const uniEscrita = CLAVES_VACIAS.has(claveNombre(unidad)) ? '' : (unidad || '').trim();
+  const en = (d: string, u: string): UbicacionOrganica => ({ secretaria: secretariaDe(d), direccion: d, unidad: u });
+
+  let dir = direccionOficial(dirEscrita);
+  if (uniEscrita) {
+    const hallada = buscarUnidad(uniEscrita, dir);
+    if (hallada) return hallada;
+    const clave = claveNombre(uniEscrita);
+    const comoDireccion = direccionOficial(uniEscrita);
+    if (clave.startsWith('direccion ') && dir && comoDireccion === dir) return en(dir, '');
+    if (DIRECCION_POR_CLAVE.has(clave) || SECRETARIA_POR_CLAVE.has(clave)) {
+      if (!dir || comoDireccion === dir || secretariaDe(comoDireccion) === dir) {
+        return en(comoDireccion || dirEscrita, '');
+      }
+    }
+  }
+  if (!dir && dirEscrita) {
+    const hallada = buscarUnidad(dirEscrita); // el dato de "dirección" es en realidad una unidad
+    if (hallada && (!uniEscrita || claveNombre(uniEscrita) === claveNombre(dirEscrita))) return hallada;
+  }
+  if (!dir && !dirEscrita && uniEscrita) dir = direccionOficial(uniEscrita);
+  return en(dir || dirEscrita, uniEscrita);
+}
