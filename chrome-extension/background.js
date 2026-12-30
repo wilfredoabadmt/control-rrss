@@ -83,10 +83,13 @@ async function apiPost(path, payload) {
 }
 
 /** Avisos cuando lo capturado puede estar incompleto. */
-function captureWarnings(d, reactionCount, commentCount) {
+function captureWarnings(d, reactionCount, commentCount, withoutLink) {
   const out = [];
   if (d.reactionTotal > reactionCount) {
     out.push(`Facebook muestra ${d.reactionTotal} reacciones y se leyeron ${reactionCount}.`);
+  }
+  if (withoutLink > 0) {
+    out.push(`En ${withoutLink} reacciones Facebook no entregó el enlace a la cuenta: solo se pudieron comparar por nombre.`);
   }
   if (d.commentTotal > commentCount) {
     out.push(`La publicación indica ${d.commentTotal} comentarios y se leyeron ${commentCount} (los ocultos o eliminados no se ven).`);
@@ -97,6 +100,8 @@ function captureWarnings(d, reactionCount, commentCount) {
   if (d.reactionStructure && (reactionCount === 0 || d.reactionTypeUnknown > 0)) {
     out.push(`Dato técnico para soporte (sin nombres): ${d.reactionStructure}`);
   }
+  if (d.reelPages) out.push(`Dato técnico para soporte: ${d.reelPages}`);
+  if (d.likeChanged) out.unshift(`Revisa tu "Me gusta" en este reel: el botón cambió durante la captura (${d.likeChanged}).`);
   if (d.movedAway) {
     out.unshift('Facebook cambió a otra publicación durante la lectura. Se guardó solo lo leído de la que abriste; vuelve a ella y repite.');
   }
@@ -124,6 +129,128 @@ function reelIdFromUrl(url) {
   return m ? m[1] : null;
 }
 
+// Página oficial del municipio, por si Facebook no dice de qué página es el reel.
+const OFFICIAL_PAGE = { id: '100069139572852' };
+
+/**
+ * Publicación a la que pertenece un reel (su número es distinto del número del video).
+ * El código embebido de Facebook la declara como "S:_I<página>:<publicación>:<publicación>".
+ */
+async function reelPost(tabId, reelId) {
+  try {
+    const [res] = await chrome.scripting.executeScript({
+      target: { tabId },
+      args: [reelId],
+      func: async (id) => {
+        const read = async (path, credentials) => {
+          try {
+            return await (await fetch(path, { credentials })).text();
+          } catch (_) {
+            return '';
+          }
+        };
+        const embed = `/plugins/post.php?href=${encodeURIComponent(`https://www.facebook.com/reel/${id}/`)}`;
+        for (const credentials of ['omit', 'include']) {
+          const m = (await read(embed, credentials)).match(/S:_I(\d+):(\d{8,}):\2(?!\d)/);
+          if (m) return { pageId: m[1], postId: m[2] };
+        }
+        const m = (await read(`/reel/${id}/`, 'include')).match(/"post_id":"?(\d{8,})/);
+        return m ? { pageId: null, postId: m[1] } : null;
+      },
+    });
+    return (res && res.result) || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/** ¿Esta página muestra el mismo video y el botón que abre la lista de reacciones? Solo mira. */
+async function probeReactionPage(tabId, reelId) {
+  const [res] = await chrome.scripting.executeScript({
+    target: { tabId },
+    args: [reelId],
+    func: async (id) => {
+      const opener = () =>
+        Array.from(document.querySelectorAll('[role="button"][aria-label]')).some(
+          (b) =>
+            /^[^:]{2,25}:\s*\d[\d.,]*\s*(mil|k|m)?\s*(personas?|people|person)$/i.test(
+              b.getAttribute('aria-label').replace(/\s+/g, ' ').trim()
+            ) && b.getBoundingClientRect().width > 0
+        );
+      for (let i = 0; i < 12 && !opener(); i++) await new Promise((r) => setTimeout(r, 400));
+      return {
+        opener: opener(),
+        sameVideo: location.href.includes(id) || document.documentElement.innerHTML.includes(id),
+        path: location.pathname.replace(/\d{5,}/g, 'N').slice(0, 40),
+      };
+    },
+  });
+  return res.result;
+}
+
+/** Ejecuta la lectura de content.js en la pestaña y devuelve lo que encontró. */
+async function captureInTab(tabId, wallTarget = null) {
+  await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
+  // Esperar a que la función esté disponible
+  await new Promise((r) => setTimeout(r, 400));
+  const injection = await chrome.scripting.executeScript({
+    target: { tabId },
+    args: [wallTarget],
+    func: async (target) => {
+      window.__gameaWallTarget = target;
+      if (typeof window.__gameaCapturePostData !== 'function') {
+        throw new Error('La función de contenido no está disponible después de la inyección.');
+      }
+      return await window.__gameaCapturePostData();
+    },
+  });
+  return injection && injection[0] ? injection[0].result : null;
+}
+
+/** Busca el reel en el muro de su página, donde Facebook sí muestra quién reaccionó. */
+async function readReactionsOnWall(tabId, pageId, reelId, postId) {
+  await showStatus('Buscando el video en el muro de la página. Deja esta pestaña visible...');
+  try {
+    await openInTab(tabId, `https://www.facebook.com/${pageId}`);
+    const result = await captureInTab(tabId, { reelId, postId });
+    const d = (result && result.diagnostic) || {};
+    const reactions = (result && result.reactions) || [];
+    return { reactions, total: d.reactionTotal || 0, note: `${d.wall || 'sin datos'}; ${reactions.length} leídas; ${d.reactionError || d.error || d.reactionStructure || ''}` };
+  } catch (err) {
+    return { reactions: [], total: 0, note: `error ${String(err.message).slice(0, 120)}` };
+  }
+}
+
+/**
+ * Busca una página del reel donde Facebook deje ver quién reaccionó. Con sesión iniciada suele
+ * devolver los videos al visor de reels, que no tiene esa lista; la publicación original sí.
+ */
+async function openReelWithReactions(tabId, reelId) {
+  const post = await reelPost(tabId, reelId);
+  const postId = post && post.postId;
+  const pageId = (post && post.pageId) || OFFICIAL_PAGE.id;
+  const urls = [postId ? `https://www.facebook.com/${pageId}/posts/${postId}` : `https://www.facebook.com/watch/?v=${reelId}`];
+  const tried = [];
+  for (const [i, url] of urls.entries()) {
+    await showStatus(`Buscando la lista de reacciones del reel (intento ${i + 1} de ${urls.length})...`);
+    const tab = await openInTab(tabId, url);
+    if (/\/(login|checkpoint)/i.test(tab.url || '')) {
+      throw new Error('Facebook pide iniciar sesión. Entra a tu cuenta en esta ventana de Chrome y vuelve a capturar.');
+    }
+    const seen = await probeReactionPage(tabId, reelId);
+    tried.push(`${new URL(url).pathname.replace(/\d{5,}/g, 'N')}→${seen.path}${seen.opener ? ' con lista' : ''}${seen.sameVideo ? '' : ' otro video'}`);
+    if (seen.opener && seen.sameVideo) return { tab, postId, tried, found: true };
+  }
+  // Facebook devolvió al visor: las reacciones se leen en el muro y los comentarios en el reel.
+  const wall = await readReactionsOnWall(tabId, pageId, reelId, postId);
+  tried.push(`muro: ${wall.note}`);
+  const tab = await openInTab(tabId, `https://www.facebook.com/reel/${reelId}/`);
+  if (!(tab.url || '').includes(reelId)) {
+    throw new Error('Facebook no abrió la página de este reel. No se guardó nada; vuelve a intentarlo.');
+  }
+  return { tab, postId, tried, found: false, wall };
+}
+
 let running = false;
 
 async function runCapture(tabId) {
@@ -133,6 +260,7 @@ async function runCapture(tabId) {
   const keepAlive = setInterval(() => chrome.runtime.getPlatformInfo(() => {}), 20000);
   await showStatus('Extrayendo reacciones y comentarios. Deja esta pestaña visible...');
   let returnUrl = null;
+  let reel = null;
   try {
     let tab = await chrome.tabs.get(tabId);
     if (tab.url && !isSupportedTabUrl(tab.url)) {
@@ -146,36 +274,12 @@ async function runCapture(tabId) {
     const reelId = reelIdFromUrl(tab.url);
     if (reelId) {
       returnUrl = tab.url;
-      await showStatus('Abriendo el reel en su página de video para poder leer las reacciones...');
-      tab = await openInTab(tabId, `https://www.facebook.com/watch/?v=${reelId}`);
-      if (/\/(login|checkpoint)/i.test(tab.url || '')) {
-        throw new Error('Facebook pide iniciar sesión. Entra a tu cuenta en esta ventana de Chrome y vuelve a capturar.');
-      }
-      if (!(tab.url || '').includes(reelId)) {
-        throw new Error('Facebook no abrió la página de este reel. No se guardó nada; vuelve a intentarlo.');
-      }
+      reel = await openReelWithReactions(tabId, reelId);
+      tab = reel.tab;
+      await showStatus('Extrayendo reacciones y comentarios. Deja esta pestaña visible...');
     }
 
-    // Inyectar content.js si no está ya inyectado
-    await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
-      files: ['content.js'],
-    });
-
-    // Esperar a que la función esté disponible
-    await new Promise((r) => setTimeout(r, 400));
-
-    const injection = await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
-      func: async () => {
-        if (typeof window.__gameaCapturePostData !== 'function') {
-          throw new Error('La función de contenido no está disponible después de la inyección.');
-        }
-        return await window.__gameaCapturePostData();
-      },
-    });
-
-    const result = injection && injection[0] ? injection[0].result : null;
+    const result = await captureInTab(tab.id);
     if (!result) {
       throw new Error(
         'Error al ejecutar el script de extracción. La función de contenido no retornó datos.'
@@ -183,6 +287,15 @@ async function runCapture(tabId) {
     }
 
     const d = result.diagnostic || {};
+    if (reel && reel.wall && reel.wall.reactions.length && !(result.reactions || []).length) {
+      result.reactions = reel.wall.reactions;
+      d.reactionLinks = result.reactions.length;
+      d.reactionTotal = Math.max(d.reactionTotal || 0, reel.wall.total);
+      d.reactionTypeUnknown = result.reactions.filter((r) => !r.reaction_type).length;
+    }
+    if (reel && !(result.reactions || []).length) {
+      d.reelPages = `publicación ${reel.postId ? 'hallada' : 'no hallada'}; ${reel.tried.join(' | ')}`;
+    }
     if (d.loginRequired && !(result.reactions || []).length) {
       throw new Error('Facebook pide iniciar sesión. Entra a tu cuenta en esta ventana de Chrome y vuelve a capturar.');
     }
@@ -209,6 +322,7 @@ async function runCapture(tabId) {
       if (d.error) detail += ` ${d.error}`;
       if (d.reactionError) detail += ` Error reacciones: ${d.reactionError}.`;
       if (d.commentError) detail += ` Error comentarios: ${d.commentError}.`;
+      if (d.reelPages) detail += ` Dato técnico para soporte: ${d.reelPages}.`;
 
       if (platformName === 'TIKTOK') {
         detail +=
@@ -281,7 +395,12 @@ async function runCapture(tabId) {
     const diagInfo = `Diagnóstico: ${d.platform || result.platform}, ${d.dialogs || 0} diálogos, ${
       d.reactionLinks || 0
     } enlaces de reacción, ${d.commentBlocks || 0} bloques de comentario`;
-    const warnings = captureWarnings(d, reactions.length, comments.length);
+    const warnings = captureWarnings(
+      d,
+      reactions.length,
+      comments.length,
+      reactions.filter((r) => !r.profile_url).length
+    );
     await setState({
       running: false,
       kind: warnings.length ? 'warn' : 'ok',
@@ -290,7 +409,10 @@ async function runCapture(tabId) {
       result: { body, payload, diagnostic: d },
     });
   } catch (err) {
-    await setState({ running: false, kind: 'err', message: `❌ ${err.message}` });
+    const message = /Failed to fetch|NetworkError/i.test(String(err.message || ''))
+      ? 'No se pudo conectar con el sistema: la captura no se guardó. Revisa tu conexión y repite.'
+      : err.message;
+    await setState({ running: false, kind: 'err', message: `❌ ${message}` });
   } finally {
     if (returnUrl) await chrome.tabs.update(tabId, { url: returnUrl }).catch(() => {});
     clearInterval(keepAlive);

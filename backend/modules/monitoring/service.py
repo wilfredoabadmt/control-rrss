@@ -3526,8 +3526,8 @@ class MonitoringHubService:
     @staticmethod
     async def _load_active_employees_and_handles(
         db: AsyncSession,
-    ) -> tuple[list[Employee], dict[str, Employee], dict[str, Employee]]:
-        """Carga funcionarios activos y un mapa de handles/URLs sociales normalizados."""
+    ) -> tuple[list[Employee], dict[str, Employee], dict[str, Employee], dict[str, str]]:
+        """Carga funcionarios activos, un mapa de handles/URLs sociales y las cuentas repetidas en varias fichas."""
         stmt_emps = (
             select(Employee)
             .where(
@@ -3553,11 +3553,12 @@ class MonitoringHubService:
         social_accounts = list((await db.execute(stmt_sa)).scalars().all())
 
         emp_by_handle: dict[str, Employee] = {}
-        shared_handles: set[str] = set()
+        shared_handles: dict[str, dict[str, Employee]] = {}
 
         def _register(key: str, owner: Employee) -> None:
-            if emp_by_handle.setdefault(key, owner) is not owner:
-                shared_handles.add(key)
+            first = emp_by_handle.setdefault(key, owner)
+            if first is not owner:
+                shared_handles.setdefault(key, {first.employee_id: first})[owner.employee_id] = owner
 
         for sa in social_accounts:
             if not sa.employee_id or sa.employee_id not in emp_by_id:
@@ -3583,7 +3584,11 @@ class MonitoringHubService:
         # Una misma cuenta registrada en dos fichas no identifica a nadie: decide el nombre
         for key in shared_handles:
             del emp_by_handle[key]
-        return employees, emp_by_id, emp_by_handle
+        shared_accounts = {
+            key: " y ".join(f"{e.first_name} {e.last_name}".strip() for e in owners.values())
+            for key, owners in shared_handles.items()
+        }
+        return employees, emp_by_id, emp_by_handle, shared_accounts
 
     @staticmethod
     async def _load_known_aliases(
@@ -3632,7 +3637,9 @@ class MonitoringHubService:
         Cruza una lista estructurada de `(nombre, tipo_reaccion, profile_url)` contra el padrón
         e inserta/actualiza interacciones de reacción sin sobrescribir comentarios existentes.
         """
-        employees, emp_by_id, emp_by_handle = await MonitoringHubService._load_active_employees_and_handles(db)
+        employees, emp_by_id, emp_by_handle, shared_accounts = (
+            await MonitoringHubService._load_active_employees_and_handles(db)
+        )
         known_aliases = await MonitoringHubService._load_known_aliases(db, emp_by_id, emp_by_handle)
         name_matcher = EmployeeNameMatcher(employees)
         accounts = await InteractionAccounts.load(db, pub.platform_id, pub.platform.name if pub.platform else "FACEBOOK")
@@ -3686,7 +3693,12 @@ class MonitoringHubService:
                 match_score = match_result.score
 
             if not matched_emp:
-                if clean_name not in unmatched_names:
+                handle = re.sub(r"[^a-z0-9]", "", extract_social_handle(profile_url).lower()) if profile_url else ""
+                if handle in shared_accounts:
+                    notice = f"{clean_name} (su cuenta está registrada en las fichas de {shared_accounts[handle]})"
+                    if notice not in ambiguous_names:
+                        ambiguous_names.append(notice)
+                elif clean_name not in unmatched_names:
                     unmatched_names.append(clean_name)
                 continue
 
@@ -4311,7 +4323,7 @@ class MonitoringHubService:
         citizen_comments: list[ParsedCitizenCommentItem] = []
 
         if req.comments:
-            employees, emp_by_id, emp_by_handle = await MonitoringHubService._load_active_employees_and_handles(db)
+            employees, emp_by_id, emp_by_handle, _ = await MonitoringHubService._load_active_employees_and_handles(db)
             known_aliases = await MonitoringHubService._load_known_aliases(db, emp_by_id, emp_by_handle)
             comment_name_matcher = EmployeeNameMatcher(employees)
             now_dt = datetime.now(UTC)
@@ -4560,8 +4572,8 @@ class MonitoringHubService:
             citizen_comments_saved=len(citizen_comments),
             matched_employees=matched_reactions,
             matched_comment_employees=matched_comments,
-            unmatched_names=unmatched_names[:50],
-            ambiguous_names=ambiguous_names[:50],
+            unmatched_names=unmatched_names,
+            ambiguous_names=ambiguous_names,
         )
 
 

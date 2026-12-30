@@ -500,6 +500,26 @@ async def test_auto_capture_account_shared_by_two_people_uses_the_name(async_db:
     )
     assert [m.employee_id for m in res.matched_employees] == [emp.employee_id]
 
+    # Con un nombre visible que no se parece a ninguno se avisa de la cuenta repetida, y no se recorta la lista
+    strangers = [AutoCapturedReactionItem(author_name=f"Vecino Zutano{i} Xq{i}") for i in range(70)]
+    res = await MonitoringHubService.auto_capture_post(
+        async_db,
+        AutoCapturePostRequest(
+            post_url="https://www.facebook.com/ElAlto/posts/400400401",
+            reactions=[
+                AutoCapturedReactionItem(
+                    author_name="Kz Qx", profile_url="https://www.facebook.com/rosmery.choquevillca"
+                ),
+                *strangers,
+            ],
+        ),
+        user,
+    )
+    assert res.matched_employees == []
+    assert len(res.ambiguous_names) == 1
+    assert "Rosmery" in res.ambiguous_names[0] and "Sergio Poma Tarqui" in res.ambiguous_names[0]
+    assert len(res.unmatched_names) == 70
+
 
 async def _capture_alias(db: AsyncSession, user: User, post: str, url: str | None, comment: bool = False):
     name = "Aprende Marketing Conmigo"

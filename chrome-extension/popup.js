@@ -102,6 +102,9 @@ function renderCaptureResult(body, payload, diagnostic) {
   const ambiguous = Array.isArray(body.ambiguous_names) ? body.ambiguous_names : [];
   const capturedReactions = Array.isArray(payload.reactions) ? payload.reactions : [];
   const capturedComments = Array.isArray(payload.comments) ? payload.comments : [];
+  // Quien llegó sin enlace solo se pudo comparar por nombre: se marca para revisarlo.
+  const withoutLink = new Set(capturedReactions.filter((r) => !r.profile_url).map((r) => r.author_name));
+  const listNames = (names) => names.map((n) => (withoutLink.has(n) ? `${n} (sin enlace)` : n)).join(', ');
   const reactionsMatched = Number(body.reactions_matched || 0);
   const commentsMatched = Number(body.comments_matched || 0);
 
@@ -137,7 +140,7 @@ function renderCaptureResult(body, payload, diagnostic) {
     if (names.length) {
       appendResultNote(
         section,
-        `Nombres detectados: ${names.slice(0, 500).join(', ')}`
+        `Nombres detectados: ${listNames(names)}`
       );
       appendResultNote(section, ALIAS_HINT);
     }
@@ -179,7 +182,7 @@ function renderCaptureResult(body, payload, diagnostic) {
     );
     appendResultNote(
       section,
-      `${ambiguous.slice(0, 10).join(', ')}${ambiguous.length > 10 ? '…' : ''}`
+      ambiguous.join(', ')
     );
   }
 
@@ -190,7 +193,7 @@ function renderCaptureResult(body, payload, diagnostic) {
     );
     appendResultNote(
       section,
-      unmatched.slice(0, 500).join(', ')
+      listNames(unmatched)
     );
     appendResultNote(section, ALIAS_HINT);
   }
